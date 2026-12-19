@@ -1372,3 +1372,55 @@ README 里的 85 个任务压测），而 headless + 修补目前只有本节这
   重跑差分，看是不是出现了第 6 项差异。
 - **两段式启动的开销**：每台浏览器启动时多起一次 Chrome（读 UA 用）。实测 headless 从 spawn 到
   首个 CDP 应答 116–144ms（4 次），所以多付的是每台浏览器约 0.15s，且浏览器常驻、只在启动时付。
+
+## 23. 甲骨文生产容器 headed vs headless 压测（2026-12-19）
+
+同一台机器、同一个镜像、同一套 5 个场景（与 README 的 62 任务口径一致）各跑一遍，只改
+`HEADLESS`：有头是 compose 不设（默认 `HEADLESS=0`，entrypoint 起 Xvfb）；无头是
+compose `environment` 加 `HEADLESS: "1"` 后 `docker compose up -d --force-recreate`。
+
+### 环境
+
+| 项 | 值 |
+|---|---|
+| 机器 | 甲骨文云 Ampere A1，4 OCPU（aarch64），24 GB，Ubuntu 24.04 |
+| 镜像 | `ghcr.io/kyuphoenix/cloudflare-solver:latest`，revision `f5c0e9a`（digest `75151bac…`；`docker pull` 返回 up to date） |
+| 并发配置 | `MAX_BROWSERS=2`、`TABS=4` → capacity 8；`WARP=1`；`timeOut=90000` |
+| 场景 | site A（非交互式 Turnstile）c1×4 / c6×20 / c8×8；site B（managed）c6×20；clearance（WAF 整页）c4×10 |
+| 实测开关校验 | 有头：entrypoint 日志 `headed 模式，已启动 Xvfb`，chrome 命令行无 `--headless`；无头：entrypoint 日志 `headless 模式（HEADLESS=1）`，无 Xvfb，chrome 带 `--headless=new` / `--user-agent=…` / `--screen-info={1920x1080}` |
+| 采样 | `/health` 每 0.5 s（active/capacity）；`docker stats` 每 2 s（容器 CPU% / MemUsage）；`/proc/loadavg` 每 0.5 s |
+| 注意事项 | 每次 `--force-recreate` 容器会重新匿名注册 WARP 账号，两轮出口 IP 不同（均为单出口、整轮不变），吞吐略有差异不能全归因于 headless |
+
+### 结果（两轮都是 62/62，100%，0 失败）
+
+| 场景 | 客户端并发 | 任务 | headed 成功 | headed 吞吐 | headed p50 / p95 | headless 成功 | headless 吞吐 | headless p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| site A · 非交互式 | 1 | 4 | 4/4 | 15.0 次/分 | 4.01 s / 4.38 s | 4/4 | 15.6 次/分 | 3.92 s / 4.02 s |
+| site A · 非交互式 | 6 | 20 | 20/20 | 28.8 次/分 | 9.46 s / 16.70 s | 20/20 | 31.2 次/分 | 9.01 s / 14.73 s |
+| site A · 非交互式 | 8（= capacity） | 8 | 8/8 | 29.9 次/分 | 11.93 s / 16.04 s | 8/8 | 30.9 次/分 | 11.51 s / 15.54 s |
+| site B · managed | 6 | 20 | 20/20 | 23.8 次/分 | 11.58 s / 19.83 s | 20/20 | 26.6 次/分 | 10.61 s / 17.38 s |
+| clearance · 整页 IUAM | 4 | 10 | 10/10 | 12.1 次/分 | 17.00 s / 17.47 s | 10/10 | 12.2 次/分 | 16.79 s / 17.27 s |
+
+### 资源占用（容器 CPU / 内存，p50 / 峰值）
+
+| 场景 | headed CPU | headed 内存 | headless CPU | headless 内存 |
+|---|---|---|---|---|
+| site A · c1 | 177.2% / 192.0% | 690.4 / 764.4 MiB | 175.1% / 190.3% | 580.4 / 634.9 MiB |
+| site A · c6 | 390.2% / 397.1% | 1181.7 / 1379.3 MiB | 388.2% / 395.9% | 1049.6 / 1287.2 MiB |
+| site A · c8 | 390.6% / 393.8% | 1232.9 / 1326.1 MiB | 391.1% / 393.9% | 1138.7 / 1337.3 MiB |
+| site B · c6 | 384.4% / 395.4% | 1288.2 / 1590.3 MiB | 386.5% / 392.9% | 1143.8 / 1384.4 MiB |
+| clearance · c4 | 296.5% / 393.3% | 1371.1 / 1928.2 MiB | 322.0% / 395.6% | 1367.6 / 1739.8 MiB |
+
+每个场景 `/health` 观测到的最大 `active` 都等于客户端并发（1 / 6 / 8 / 6 / 4，均 ≤ capacity 8），
+clearance 的 `solution.ip` 在各自那一轮里恒定。
+
+### 判读
+
+- **通过率没有差别**：两边 62/62。headless 在启动参数上补完 UA/screen/pointer 后，生产容器里
+  的 5 个场景全部通过（此前 §22 只有 WSL 结果，这次补上了 Oracle + 生产镜像的 124 个任务）。
+- **headless 略微更快是噪声级别**：c6 的 site A / B 上 p50 低约 0.5–1.0 s，但两边的 CPU 在
+  c6 / c8 都已经打满（≈390% / 4 核），而且两轮出口 IP 不同，不能当作 headless 的性能优势。
+- **内存省约 100–140 MiB**：空闲/低并发（c1）约 −110 MiB，c6 约 −110～−140 MiB；整页 clearance
+  并发峰值两边接近（1.74 vs 1.93 GiB）。与 §22.5 的 WSL 测量（约 −130 MiB）一致。
+- **瓶颈仍然只有 CPU**：吞吐上限约 30 次/分（c6 与 c8 几乎一样），与 §19 / README 的结论一致；
+  换 headless 不改变这台机器的吞吐上限。
