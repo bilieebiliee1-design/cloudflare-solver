@@ -5,7 +5,7 @@
  * 用法：
  *   node tools/test-sites/e2e.mjs [TARGET_URL] [SOLVER_URL] [API_KEY]
  * 默认：
- *   TARGET_URL = https://cf-target.850183221.workers.dev
+ *   TARGET_URL  取第一个参数；没给就用环境变量 TS_URL_A_WAF（挂了 WAF 挑战的自定义域）；都没有就报错
  *   SOLVER_URL = http://127.0.0.1:3000
  *   API_KEY    = （空）
  *
@@ -13,10 +13,14 @@
  * 所以这里统一带一个 Chrome UA。
  */
 
-const TARGET = process.argv[2] || 'https://ts-a.kyuhou.org';
+const TARGET = process.argv[2] || process.env.TS_URL_A_WAF || '';
+if (!TARGET) {
+  console.error('缺 TARGET_URL：用第一个参数给出，或设置环境变量 TS_URL_A_WAF（见 tools/README.md）');
+  process.exit(2);
+}
 const SOLVER = process.argv[3] || 'http://127.0.0.1:3000';
 const API_KEY = process.argv[4] || '';
-const SITEKEY = process.env.SITEKEY || '1x00000000000000000000AA';
+const SITEKEY = process.env.SITEKEY || process.env.TS_KEY_A || '1x00000000000000000000AA';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 

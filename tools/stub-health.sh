@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 桩路径健康检查：用之前成功过的组合（dummy always-pass key）复测
 set -u
 PORT=468
@@ -17,7 +19,7 @@ hit() { # label url key
   printf "%-34s %6sms %s\n" "$1" "$((E-S))" "$(echo "$R" | head -c 100)"
 }
 hit "dummy 1xAA @ cuttty"   "https://cuttty.com/lFSRAlC" "1x00000000000000000000AA"
-hit "dummy 1xAA @ 靶站A"    "https://ts-test-a.850183221.workers.dev/" "1x00000000000000000000AA"
+hit "dummy 1xAA @ 靶站A"    "${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/" "1x00000000000000000000AA"
 hit "dummy 1xAA @ example.com" "https://example.com/" "1x00000000000000000000AA"
 echo "--- StubPage ---"
 grep -E "StubPage" /root/stub-health.log | head -5

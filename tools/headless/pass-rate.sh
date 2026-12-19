@@ -10,7 +10,8 @@
 #   cell 写法：名字 或 名字:ENV=V;ENV=V（分号分隔，值里可以带逗号）。headed 的 cell 要
 #   自己带上 DISPLAY=:99，headless 的不用管。
 #   例（桩模式靶站 A，headed 对照 vs headless 默认 vs 原始 headless）：
-#     bash tools/headless/pass-rate.sh 6 25 "$URL_A" "$KEY_A" \
+#     . tools/targets.env   # 靶站地址 / sitekey 不入库，见 tools/README.md
+#     bash tools/headless/pass-rate.sh 6 25 "$TS_URL_A" "$TS_KEY_A" \
 #       "headed:HEADLESS=0;DISPLAY=:99" "hl:HEADLESS=1" "hl-raw:HEADLESS=1;TURNSTILE_HEADLESS_TELLS=0"
 #
 # 环境变量：MATRIX_MODE=turnstile|cf_clearance（默认 turnstile；cf_clearance 时 sitekey 随便填）、

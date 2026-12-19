@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 set -u
 IMG="${IMG:-ghcr.io/kyuphoenix/cloudflare-solver:sha-11ec1b0}"
 PORT=489
@@ -13,7 +15,7 @@ run() { local S E R
   E=$(date +%s%3N)
   if echo "$R" | grep -q '"token"'; then printf "  %-10s PASS %7sms\n" "$1" "$((E-S))"
   else printf "  %-10s FAIL %7sms\n" "$1" "$((E-S))"; fi }
-for i in 1 2 3; do run "A#$i" "https://ts-test-a.850183221.workers.dev/" "0x4AAAAAAGg8trPhRqBSgTLj"; done
+for i in 1 2 3; do run "A#$i" "${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/" "${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"; done
 for i in 1 2 3; do run "glados#$i" "https://glados.one/console/checkin" "0x4AAAAAAFF5pkT0bg7fX7nw"; done
 for i in 1 2 3; do run "cuttly#$i" "https://cuttty.com/lFSRAlC" "0x4AAAAAAABnHbN4cNchLhd_"; done
 docker rm -f ghcr2 >/dev/null 2>&1

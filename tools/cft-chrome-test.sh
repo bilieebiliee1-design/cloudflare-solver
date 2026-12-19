@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 把镜像里的 Chrome for Testing 158 抠出来，用本机 solver + WSLg 跑，分离「Chrome 版本」变量
 set -u
 G_URL="https://glados.one/console/checkin"; G_KEY="0x4AAAAAAFF5pkT0bg7fX7nw"
@@ -31,7 +33,7 @@ run() { local S E R
   E=$(date +%s%3N)
   if echo "$R" | grep -q '"token"'; then printf "  %-10s PASS %7sms\n" "$1" "$((E-S))"
   else printf "  %-10s FAIL %7sms\n" "$1" "$((E-S))"; fi }
-run "A#1"      "https://ts-test-a.850183221.workers.dev/" "0x4AAAAAAGg8trPhRqBSgTLj"
+run "A#1"      "${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/" "${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"
 run "glados#1" "$G_URL" "$G_KEY"
 run "glados#2" "$G_URL" "$G_KEY"
 run "cuttly#1" "$C_URL" "$C_KEY"

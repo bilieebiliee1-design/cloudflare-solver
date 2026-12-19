@@ -21,3 +21,6 @@ sing-box-warp.json
 # 靶站的真实部署配置（含 sitekey / 自定义域），示例见 *.example.toml
 tools/test-sites/*/wrangler.toml
 tools/test-sites/*/.wrangler/
+
+# 自己的靶站地址 / sitekey / 测试代理（从 tools/targets.env.example 复制出来填真实值）
+tools/targets.env

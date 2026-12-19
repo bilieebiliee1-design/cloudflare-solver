@@ -47,7 +47,7 @@ curl "http://localhost:3000/result?id=<taskId>" -H "Authorization: Bearer $API_K
 # 整页挑战：拿 cf_clearance
 curl "http://localhost:3000/cf_clearance?url=https://nowsecure.nl" \
   -H "Authorization: Bearer $API_KEY"
-# → {"solution":{"cf_clearance":{"name":"cf_clearance","value":"155jEz2B..."},"userAgent":"...","ip":"45.152.31.27"}}
+# → {"solution":{"cf_clearance":{"name":"cf_clearance","value":"<cf_clearance>"},"userAgent":"...","ip":"203.0.113.20"}}
 ```
 
 | 端点 | 作用 |

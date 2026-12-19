@@ -1,9 +1,11 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 通过 HTTPS 代理测试：先靶站（健全性），再 cuttly 打桩
 set -u
-PROXY="https://06h4cqq0hrgu49gn2b2uphho2obkfcpapgqogavp8jorl8mn7j8rm8vn84.by-us-fmt-5-edge-0.bringyour.com:7131"
-A_URL="https://ts-test-a.850183221.workers.dev/"
-A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
+PROXY="${TEST_PROXY:?未设置 TEST_PROXY，见 tools/README.md}"
+A_URL="${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/"
+A_KEY="${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"
 C_URL="https://cuttty.com/lFSRAlC"
 C_KEY="0x4AAAAAAABnHbN4cNchLhd_"
 PORT=479

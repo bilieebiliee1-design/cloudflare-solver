@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 set -u
 PORT=507
 st(){ pkill -9 -f 'release/turnstile-solve[r]' 2>/dev/null; pkill -9 -f 'chrome-linu[x]64' 2>/dev/null; sleep 3; }
@@ -17,7 +19,7 @@ solve(){ # $1=label $2=url $3=sitekey $4=额外query
   E=$(date +%s%3N)
   if echo "$RES"|grep -q '"token"'; then printf "  %-24s PASS %6sms\n" "$1" "$((E-S))"; else printf "  %-24s FAIL %6sms %s\n" "$1" "$((E-S))" "$(echo "$RES"|grep -o '"errorCode":"[^"]*"')"; fi
 }
-A_URL="https://ts-test-a.850183221.workers.dev/"; A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
+A_URL="${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/"; A_KEY="${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"
 C_URL="https://cuttty.com/lFSRAlC"; C_KEY="0x4AAAAAAABnHbN4cNchLhd_"
 
 echo "=== 1) 默认配置：基本求解（默认 timeOut，无代理）==="

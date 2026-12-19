@@ -2,3 +2,5 @@ target
 *.log
 .git
 api.txt
+# 自己的靶站地址 / sitekey / 测试代理，绝不进构建上下文
+tools/targets.env

@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 改完档位逻辑后的回归：默认配置下三个目标是否仍全过
 set -u
 PORT=499
@@ -14,7 +16,7 @@ run() { local S E R
       -d "{\"url\":\"$2\",\"sitekey\":\"$3\"}"); E=$(date +%s%3N)
   if echo "$R" | grep -q '"token"'; then printf "  %-10s PASS %7sms\n" "$1" "$((E-S))"
   else printf "  %-10s FAIL %7sms %s\n" "$1" "$((E-S))" "$(echo "$R" | head -c 70)"; fi }
-for i in 1 2; do run "A#$i"      "https://ts-test-a.850183221.workers.dev/" "0x4AAAAAAGg8trPhRqBSgTLj"; done
+for i in 1 2; do run "A#$i"      "${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/" "${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"; done
 for i in 1 2; do run "glados#$i" "https://glados.one/console/checkin"       "0x4AAAAAAFF5pkT0bg7fX7nw"; done
 for i in 1 2; do run "cuttly#$i" "https://cuttty.com/lFSRAlC"               "0x4AAAAAAABnHbN4cNchLhd_"; done
 echo "--- 日志里的档位 ---"; grep -m2 "Applied device profile" /root/regress.log

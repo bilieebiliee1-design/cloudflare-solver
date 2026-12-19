@@ -33,18 +33,21 @@ node tools/headless/fp-diff.mjs --mode headless --tells --no-hide-scrollbars --n
      "--extra=--user-agent=$UA" '--extra=--screen-info={1920x1080}' --out .tmp/headless/fp-flags.json
 
 # 2) 通过率矩阵（桩模式靶站 A；headed 对照 vs headless 默认 vs 原始 headless）
-bash tools/headless/pass-rate.sh 6 25 "$URL_A" "$KEY_A" \
+. tools/targets.env   # 靶站地址 / sitekey 不入库，见 tools/README.md
+bash tools/headless/pass-rate.sh 6 25 "$TS_URL_A" "$TS_KEY_A" \
   "headed:HEADLESS=0;DISPLAY=:99" "hl:HEADLESS=1" "hl-raw:HEADLESS=1;TURNSTILE_HEADLESS_TELLS=0"
 
 #    IUAM（整页挑战）：MATRIX_MODE=cf_clearance，url 换成带 WAF 规则的自定义域
-MATRIX_MODE=cf_clearance GAP=5 bash tools/headless/pass-rate.sh 4 70 https://ts-a.kyuhou.org/ x \
+MATRIX_MODE=cf_clearance GAP=5 bash tools/headless/pass-rate.sh 4 70 "$TS_URL_A_WAF" x \
   "headed-iuam:HEADLESS=0;DISPLAY=:99" "hl-iuam:HEADLESS=1"
 
 # 3) 内存对比
 bash tools/headless/mem-compare.sh
 ```
 
-`URL_A` / `KEY_A` 等常量在 `lib.sh` 里（靶站见 `tools/test-sites/`）。
+靶站地址和 sitekey 从环境变量读（`TS_URL_A` / `TS_KEY_A` / `TS_URL_A_WAF` …，见 [`../README.md`](../README.md)）；
+`lib.sh` 会自动加载 `tools/targets.env`，并整理成不带末尾斜杠的 `URL_A` / `KEY_A` / `URL_IUAM` 供脚本内部使用。
+靶站的部署见 `tools/test-sites/`。
 
 ## 注意
 

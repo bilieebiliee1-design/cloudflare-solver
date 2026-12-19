@@ -6,7 +6,7 @@
  * 用法：
  *   node tools/test-sites/verify-clearance.mjs [TARGET] [SOLVER] [API_KEY] [PROXY]
  *
- *   TARGET  默认 https://t.kyuhou.org
+ *   TARGET  取第一个参数；没给就用环境变量 TS_URL_A_WAF（挂了 WAF 挑战的自定义域）；都没有就报错
  *   SOLVER  默认 http://127.0.0.1:3000
  *   API_KEY solver 的 x-api-key（没设就留空）
  *   PROXY   可选，socks5/http 代理串；必须和 solver 用同一条，否则出口 IP 不一致
@@ -15,7 +15,11 @@
  *   ✅ /api/clearance 带 cookie 返回 200 JSON、且不带 cookie 返回 403 挑战
  *      => clearance 真实有效，可复用
  */
-const TARGET = process.argv[2] || 'https://ts-a.kyuhou.org';
+const TARGET = process.argv[2] || process.env.TS_URL_A_WAF || '';
+if (!TARGET) {
+  console.error('缺 TARGET：用第一个参数给出，或设置环境变量 TS_URL_A_WAF（见 tools/README.md）');
+  process.exit(2);
+}
 const SOLVER = process.argv[3] || 'http://127.0.0.1:3000';
 const API_KEY = process.argv[4] || '';
 const PROXY = process.argv[5] || '';

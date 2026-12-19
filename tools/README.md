@@ -48,6 +48,27 @@ PORT=460 N=10 URL=https://example.com SITEKEY=0x... bash tools/ltest2.sh
 但它们同样是真 sitekey，短时间打多了也会衰减，见下面「已知坑」的第一条）。
 部署与实验矩阵见 `test-sites/README.md`；矩阵实测结果见 `test-sites/RESULTS-matrix.md`，部署后先跑 `node tools/test-sites/check.mjs <worker地址>` 自检。
 
+## 自己的靶站地址、sitekey 和测试代理（不入库）
+
+仓库里不写具体的靶站地址、sitekey 和代理账号 —— 那是各自的部署信息。文档里出现的
+`ts-test-a.example.workers.dev`、`ts-a.example.com`、`<sitekey-A>` 这类都是占位符；脚本一律从环境变量读：
+
+| 变量 | 含义 |
+| --- | --- |
+| `TS_URL_A` / `TS_KEY_A` | 靶站 A 的地址和 sitekey |
+| `TS_URL_B` / `TS_KEY_B` | 靶站 B 的地址和 sitekey |
+| `TS_URL_A_WAF` / `TS_URL_B_WAF` | 两个靶站挂了 WAF Managed Challenge 的自定义域（测整页挑战用） |
+| `TEST_PROXY` | 测试用的上游代理串（`https://user:pass@host:port`），只有一部分脚本用到 |
+
+地址不带末尾斜杠。把这些导出进 shell，或者复制一份 `tools/targets.env.example` 为
+`tools/targets.env` 填上真实值 —— 它已被 `.gitignore` 忽略，`tools/*.sh` 和 `tools/headless/lib.sh`
+会自动加载它：
+
+```bash
+cp tools/targets.env.example tools/targets.env   # 然后编辑
+. tools/targets.env                              # 命令行里要用 $TS_URL_A 之类的变量时
+```
+
 ## 已知坑
 
 - **控制挑战量**：短时间内打几十上百次挑战之后会整体衰减，连 headed 也会掉（2026-12-19 那次：

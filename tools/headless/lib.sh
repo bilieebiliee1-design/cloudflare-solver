@@ -19,12 +19,17 @@ mkdir -p "$LOGS"
 
 # 靶站（tools/test-sites，见 docs/architecture.md §14）。用 workers.dev 子域：
 # 自定义域上挂了 WAF 规则，落地页会先出整页挑战，里面没有 Turnstile 挂件。
-URL_A=https://ts-test-a.850183221.workers.dev/
-KEY_A=0x4AAAAAAGg8trPhRqBSgTLj      # non-interactive
-URL_B=https://ts-test-b.850183221.workers.dev/
-KEY_B=0x4AAAAAAGg8t0iSYSdezuny      # managed
+#
+# 地址和 sitekey 是自己的部署信息，不写在仓库里：从环境变量读
+# （TS_URL_A / TS_KEY_A / TS_URL_B / TS_KEY_B / TS_URL_A_WAF，导出方法见 tools/README.md）。
+# 有 tools/targets.env 就先加载。下面这几个变量都不带末尾斜杠；环境变量没设置的就是空串，
+# 用到它的脚本自己负责报错。
+if [ -f "$ROOT/tools/targets.env" ]; then . "$ROOT/tools/targets.env"; fi
+_ts() { printf '%s' "${1:-}" | sed 's:/*$::'; }
+URL_A=$(_ts "${TS_URL_A:-}"); KEY_A=${TS_KEY_A:-}
+URL_B=$(_ts "${TS_URL_B:-}"); KEY_B=${TS_KEY_B:-}
 # 带 WAF Managed Challenge 的整页挑战（测 cf_clearance 用）
-URL_IUAM=https://ts-a.kyuhou.org/
+URL_IUAM=$(_ts "${TS_URL_A_WAF:-}")
 
 # 这台 WSL 里 /tmp/.X11-unix 可能是 WSLg 挂进来的只读 bind mount，Xvfb 建不了 socket
 # 文件，只能走 Linux 抽象 socket（@/tmp/.X11-unix/X99）；Xlib/XCB 连接时会先试抽象

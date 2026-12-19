@@ -1,4 +1,6 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 验证 GHCR 镜像在容器内（Xvfb）对三个目标的通过情况
 set -u
 IMG="${IMG:-ghcr.io/kyuphoenix/cloudflare-solver:sha-11ec1b0}"
@@ -20,7 +22,7 @@ run() { # label url key
   if echo "$R" | grep -q '"token"'; then printf "  %-8s PASS %7sms\n" "$1" "$((E-S))"
   else printf "  %-8s FAIL %7sms %s\n" "$1" "$((E-S))" "$(echo "$R" | head -c 70)"; fi
 }
-run A       "https://ts-test-a.850183221.workers.dev/" "0x4AAAAAAGg8trPhRqBSgTLj"
+run A       "${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/" "${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"
 run glados  "https://glados.one/console/checkin"       "0x4AAAAAAFF5pkT0bg7fX7nw"
 run cuttly  "https://cuttty.com/lFSRAlC"               "0x4AAAAAAABnHbN4cNchLhd_"
 docker rm -f ghcr-test >/dev/null 2>&1

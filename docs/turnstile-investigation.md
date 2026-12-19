@@ -4,6 +4,9 @@
 > 用过的方法、踩到的坑、每个坑的根因与解法、以及仍然没解决的东西。
 >
 > 相关代码提交：`e6c1c40` → `460b17a` → `e6ef02f` → `984b32d` → `643355b` → `db1ba51` → `709ada9`
+>
+> 文中的靶站地址（`ts-test-a.example.workers.dev`、`ts-a.example.com` 等）、`<sitekey-A>` / `<sitekey-B>` 都是占位符，
+> 各类 IP（`192.0.2.x` / `198.51.100.x` / `203.0.113.x`）都是文档保留地址 —— 真实的部署信息不写在仓库里。
 
 ---
 
@@ -80,8 +83,8 @@
 
 已部署：
 
-- https://ts-test-a.850183221.workers.dev — sitekey `0x4AAAAAAGg8trPhRqBSgTLj`
-- https://ts-test-b.850183221.workers.dev — sitekey `0x4AAAAAAGg8t0iSYSdezuny`
+- https://ts-test-a.example.workers.dev — sitekey `<sitekey-A>`
+- https://ts-test-b.example.workers.dev — sitekey `<sitekey-B>`
 
 关键设计：`POST /verify` 会把 **siteverify 的原始返回**一并回传，并单独给出
 `actionMatch` / `cdataMatch`。这样能区分：
@@ -264,9 +267,9 @@ sitekey 整体掉线，持续了约两个小时。这一轮把「是不是代码
 | 浏览器 | CfT 159 ↔ Debian Chromium 156（独立探针） | 都不过 |
 | 屏幕尺寸 | Xvfb 1920x1080 ↔ 1680x1050（有头） | 都是真 key 0/2、dummy key 过 |
 | sitekey | 同一环境打官方 dummy key | dummy key 3–5 s 出 token；真 key 的挂件能渲染、出了复选框，点 20 次都不发 token |
-| **浏览器环境**（同一时段，出口 103.254.61.237） | Windows 上用真实的 Chrome 158 跑**当前二进制** | **打桩 8/8（有头 4、无头 4），IUAM 4/4（有头 2、无头 2）** |
+| **浏览器环境**（同一时段，出口 192.0.2.10） | Windows 上用真实的 Chrome 158 跑**当前二进制** | **打桩 8/8（有头 4、无头 4），IUAM 4/4（有头 2、无头 2）** |
 | 出口 → WARP | 原生环境经 WARP；Docker 容器（新镜像）经 WARP | 都不过；容器里 dummy key 经 WARP 要 25 s（直连 2 s） |
-| **出口 → 89.185.24.30**（自己切过去的） | 同一晚稍后：原生环境，以及 Docker 里新旧两个镜像 | **原生真 key 2/2（3.4 s）；容器里有头真 key 新旧镜像都过（2.8 / 3.4 s），新镜像无头 2.8 s，IUAM 15–16 s；token 过靶站 `/verify`，clearance 重放目标站 200** |
+| **出口 → 192.0.2.20**（自己切过去的） | 同一晚稍后：原生环境，以及 Docker 里新旧两个镜像 | **原生真 key 2/2（3.4 s）；容器里有头真 key 新旧镜像都过（2.8 / 3.4 s），新镜像无头 2.8 s，IUAM 15–16 s；token 过靶站 `/verify`，clearance 重放目标站 200** |
 | IPv6 | WSL 没有全局 v6 地址，Windows 也解析不出 v6 | 两边都只有 IPv4 出口，不是「走了不同出口」 |
 
 开发者当晚手动在浏览器里点同一个测试站也能拿到 token。
@@ -275,7 +278,7 @@ sitekey 整体掉线，持续了约两个小时。这一轮把「是不是代码
 
 - **和代码无关**：三个版本表现一样；同一份当前二进制在 Windows 和容器里都能过真 sitekey。
 - **不是出口 IP 单独的问题**：原生环境掉线的那段时间里，同一出口上 Windows 的真实 Chrome 照常过。
-- **会自己恢复**：出口 IP 从 103.254.61.237 切到 89.185.24.30 之后原生环境就恢复了 —— 是出口变了还是
+- **会自己恢复**：出口 IP 从 192.0.2.10 切到 192.0.2.20 之后原生环境就恢复了 —— 是出口变了还是
   时间到了，两件事同时发生，分不开。
 - **经 WARP 出口不过**：原生环境和容器里都一样（生产机上经 WARP 是能过的，§19）。是这台机器到 WARP
   的隧道太慢（dummy key 要 25 s）还是别的原因，没有查清。
@@ -295,7 +298,7 @@ WSL 只有 1.9GB。headed Chrome + Xvfb 比 headless 多占约 130 MB（空闲�
 
 ```bash
 # 1) 靶站（已部署，如需重建见 tools/test-sites/README.md）
-node tools/test-sites/check.mjs https://ts-test-a.850183221.workers.dev
+node tools/test-sites/check.mjs https://ts-test-a.example.workers.dev
 
 # 2) 桩模式最终确认（WSL 里跑）
 bash tools/final-check.sh
@@ -304,7 +307,7 @@ bash tools/final-check.sh
 bash tools/matrix.sh
 
 # 4) headed / headless 通过率对比（轮转交错）。参数：<轮数> <超时秒> <url> <sitekey> <格...>
-bash tools/headless/pass-rate.sh 4 25 "https://ts-test-a.850183221.workers.dev/" "<sitekey-A>" \
+bash tools/headless/pass-rate.sh 4 25 "https://ts-test-a.example.workers.dev/" "<sitekey-A>" \
   "headed:HEADLESS=0;DISPLAY=:99" "hl:HEADLESS=1"
 
 # 5) 排查 CDP 覆盖
@@ -334,8 +337,8 @@ docker run -d -p 3000:3000 -e API_KEY=t -e HEADLESS=0 turnstile-solver
 
 ## 9. 代理实验（换出口 IP 后的结论）
 
-用一条 HTTPS 代理（`bringyour.com`，`:7131`）复测。代理本身健康：直连出口
-`89.185.24.30` → 经代理 `31.94.18.81`。
+用一条 HTTPS 代理复测。代理本身健康：直连出口
+`192.0.2.20` → 经代理 `198.51.100.20`。
 
 ### 9.1 关键对照：同一代理出口
 
@@ -751,7 +754,7 @@ IUAM（整页 Cloudflare 挑战 / `cf_clearance`）在容器里**永远过不去
 
 ### 16.2 决定性对照实验
 
-同一台机、同一份 Chrome for Testing 158、同一法国出口（Scaleway 62.210.90.50）：
+同一台机、同一份 Chrome for Testing 158、同一法国出口（Scaleway 198.51.100.30）：
 
 | # | 场景 | 调试端口 | CDP 客户端 | 页面内执行 JS | 结果 |
 |---|------|:---:|:---:|:---:|------|
@@ -812,12 +815,12 @@ IUAM 现在只允许四个 CDP 域：
 ### 16.6 客户端视角的完整链路（按请求传 proxy + 客户端同代理重放）
 
 产品主链路是**调用方自己指定出口代理**，实测（客户端 WSL → 公网入口
-`https://solver.kyuhou.org`（caddy → 容器 3000）→ 客户端本地重放）：
+`https://solver.example.com`（caddy → 容器 3000）→ 客户端本地重放）：
 
 ```
-POST https://solver.kyuhou.org/cf_clearance
-{"url":"https://t.kyuhou.org/","proxy":"socks5://user:pass@host:port","timeout":120}
-→ ready，solution.ip = 62.210.90.50   ← 出题确实走了请求里指定的代理
+POST https://solver.example.com/cf_clearance
+{"url":"https://t.example.com/","proxy":"socks5://user:pass@host:port","timeout":120}
+→ ready，solution.ip = 198.51.100.30   ← 出题确实走了请求里指定的代理
 → 客户端用**同一个代理**重放 → 200 "CF Target"   ✅
 → 客户端直连（换一个出口）重放 → 403 "Just a moment..."  ❌
 ```
@@ -874,7 +877,7 @@ POST https://solver.kyuhou.org/cf_clearance
 
 | 场景 | 结果 |
 | --- | --- |
-| WSL amd64，`MAX_BROWSERS=2`（代理浏览器） | `代理探活通过 exit_ip=82.22.105.83` → `status=ready` + 真 clearance |
+| WSL amd64，`MAX_BROWSERS=2`（代理浏览器） | `代理探活通过 exit_ip=198.51.100.40` → `status=ready` + 真 clearance |
 | 甲骨文 arm64，`MAX_BROWSERS=2` | ready **19.0s**，`cf_clearance` ✓，出口 = 该脏代理 IP |
 | 甲骨文 arm64，`MAX_BROWSERS=1`（串行，同一个桥） | ready **20.0s**，同一 IP ✓ |
 | 回归：明文 `http://` 代理 / 无代理直连 / WARP | 全部 ready（27.1s / 15.0s / 15.0s） |
@@ -911,7 +914,7 @@ body（约 4.9 KB）稳定含：`<title>Just a moment...</title>`、`challenge-p
 （`solver.rs` 的 `RouteState`：document → `fulfillRequest` 桩页；`api.js` → 缓存；
 `challenges.cloudflare.com` 其它 → 放行；其余全部 `failRequest`），目标站的 HTML 一次都不会下载。
 
-实测（当时的线上靶站 `t.kyuhou.org`，前置 WAF 挑战 + `managed` 真 sitekey；
+实测（当时的线上靶站 `t.example.com`，前置 WAF 挑战 + `managed` 真 sitekey；
 该靶站 2026-12-08 已退休，等价能力现在由 `tools/test-sites/` 的 `ts-a` / `ts-b` 自定义域 + WAF 规则提供）：
 
 | 模式 | 结果 |
@@ -928,7 +931,7 @@ body（约 4.9 KB）稳定含：`<title>Just a moment...</title>`、`challenge-p
 | 解 clearance（WARP） | `104.28.205.117` | ready 14.0s，`cf_clearance` 418 字符 |
 | 同出口 + 同 UA 重放首页 | `104.28.205.117` | **200**，2151 B，含 `data-sitekey=…` + `CF Target` |
 | 不带 cookie 重放 | 同上 | 403 `Just a moment...` |
-| 换出口（甲骨文本机 `129.146.103.60`）+ cookie 重放 | 不同 | **403**（同 UA、同 cookie 也不放行） |
+| 换出口（甲骨文本机 `203.0.113.10`）+ cookie 重放 | 不同 | **403**（同 UA、同 cookie 也不放行） |
 
 → clearance 绑定**出口 IP + UA + 浏览器 TLS 栈**，裸 curl 换出口重放一律失败。
 
@@ -936,7 +939,7 @@ body（约 4.9 KB）稳定含：`<title>Just a moment...</title>`、`challenge-p
 
 设计：**token 在 A 出口解、提交发生在 B 出口**。
 
-- A（不带 WARP，直连）= `129.146.103.60` → `/turnstile` ready **5.0s**，730 字符真 token
+- A（不带 WARP，直连）= `203.0.113.10` → `/turnstile` ready **5.0s**，730 字符真 token
 - B（`WARP=1`）= `104.28.205.117` → `/cf_clearance` ready 14.0s，拿 cookie
 - 在 B 里用 B 的 cookie 重放首页 → **200**（真网页，`CF Target`）
 - **在同一个重放会话里提交 A 解出的 token** → **`200 {"success": true}`**
@@ -951,8 +954,8 @@ body（约 4.9 KB）稳定含：`<title>Just a moment...</title>`、`challenge-p
 
 ### 18.4b 靶站迁移时踩到的坑：sitekey 的域名白名单
 
-把靶站从 `worker/`（`t.kyuhou.org`）换成 `tools/test-sites/` 的自定义域
-（`ts-a.kyuhou.org` / `ts-b.kyuhou.org`）后，桩模式打码**一直等到超时**
+把靶站从 `worker/`（`t.example.com`）换成 `tools/test-sites/` 的自定义域
+（`ts-a.example.com` / `ts-b.example.com`）后，桩模式打码**一直等到超时**
 （`ERROR_CAPTCHA_UNSOLVABLE: websocket read timed out`，150s），看起来像 CF 风控。
 
 真因：Turnstile 的 sitekey 是**按域名白名单**签发的，widget 的 `domains` 里只有
@@ -1277,7 +1280,7 @@ UA 从来没有被补平过。
 | 3 | 桩模式 · 靶站 B（managed），超时 35s | headed | 6/6（3.4s） |
 | | | headless + 全部修补 | **6/6**（3.4s） |
 | | | headless + 只修 `ua` | **6/6**（2.8s） |
-| 4 | IUAM · `https://ts-a.kyuhou.org/`（WAF 整页挑战），超时 70s | headed | 4/4（13.9s） |
+| 4 | IUAM · `https://ts-a.example.com/`（WAF 整页挑战），超时 70s | headed | 4/4（13.9s） |
 | | | headless + 全部修补 | **4/4**（13.8s） |
 | | | headless 原样 | 0/4，全部 71s 超时 |
 | 5 | 桩模式 · 靶站 A，超时 25s；headless 格只设 `HEADLESS=1` | headed | 8/8（3.4s） |

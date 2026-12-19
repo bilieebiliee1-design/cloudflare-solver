@@ -1,7 +1,9 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 set -u
-B_URL="https://ts-test-b.850183221.workers.dev/"
-B_KEY="0x4AAAAAAGg8t0iSYSdezuny"
+B_URL="${TS_URL_B:?未设置 TS_URL_B，见 tools/README.md}/"
+B_KEY="${TS_KEY_B:?未设置 TS_KEY_B，见 tools/README.md}"
 PORT=473
 stop() { pkill -9 -f 'release/turnstile-solve[r]' 2>/dev/null; pkill -9 -f 'chrome-linu[x]64' 2>/dev/null; sleep 3; }
 start() { local log="/root/bc-$1.log"; shift; stop; cd /opt/cloudflare-solver || exit 1

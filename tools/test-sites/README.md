@@ -75,15 +75,15 @@ npx wrangler secret put TURNSTILE_SECRET
 
 ```toml
 [[routes]]
-pattern = "ts-a.kyuhou.org"
-zone_name = "kyuhou.org"
+pattern = "ts-a.example.com"
+zone_name = "example.com"
 custom_domain = true     # 自动建 DNS 记录与证书
 ```
 
 部署完再在面板加规则（wrangler 管不到 WAF）：
 
-1. `kyuhou.org` zone → **Security → WAF → Custom rules**（或 Security Rules）
-2. 表达式 `http.host eq "ts-a.kyuhou.org"`（B 站同理），动作选 **Managed Challenge**
+1. `example.com` zone → **Security → WAF → Custom rules**（或 Security Rules）
+2. 表达式 `http.host eq "ts-a.example.com"`（B 站同理），动作选 **Managed Challenge**
 3. 想方便调试 `/verify`，可在同一条规则里加 `and not http.request.uri.path contains "/api/"`
 
 **⚠️ 必做的一步（否则打不出 token）**：把自定义域加进对应 widget 的 **Domains**。
@@ -94,24 +94,26 @@ widget 请求会被拒 —— 现象是桩模式打码一直等到超时（`webs
 ```bash
 # 读出 account id：npx wrangler whoami
 # 再把自定义域加进去（保留原有 workers.dev 子域）
-curl -X PUT "https://api.cloudflare.com/client/v4/accounts/<ACCT>/challenges/widgets/0x4AAAAAAGg8trPhRqBSgTLj"   -H "Authorization: Bearer <OAUTH_TOKEN>" -H "Content-Type: application/json"   -d '{"domains":["ts-test-a.850183221.workers.dev","ts-a.kyuhou.org"]}'
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/<ACCT>/challenges/widgets/$TS_KEY_A" \
+     -H "Authorization: Bearer <OAUTH_TOKEN>" -H "Content-Type: application/json" \
+     -d "{\"domains\":[\"$TS_URL_A\",\"<靶站 A 的自定义域>\"]}"
 ```
 
 这样四种组合就齐了：
 
 | 站 | 挂件模式 | 前置 WAF |
 | --- | --- | --- |
-| `ts-a.kyuhou.org` | non-interactive | ✓（加了规则之后） |
-| `ts-b.kyuhou.org` | managed | ✓（加了规则之后） |
+| `ts-a.example.com` | non-interactive | ✓（加了规则之后） |
+| `ts-b.example.com` | managed | ✓（加了规则之后） |
 
 验证：
 
 ```bash
 # 没加 WAF 规则时应是 200 直通
-curl -s https://ts-a.kyuhou.org/api/config
-curl -s https://ts-a.kyuhou.org/health
+curl -s https://ts-a.example.com/api/config
+curl -s https://ts-a.example.com/health
 # 加了规则后应变成 403 + cf-mitigated: challenge
-curl -sI https://ts-a.kyuhou.org/ | head -8
+curl -sI https://ts-a.example.com/ | head -8
 ```
 
 ## 环境变量
@@ -166,14 +168,18 @@ JSON.stringify(window.__tsEvents)
 
 ---
 
-## 已部署实例（2026-12-05）
+## 实例对照（占位符）
+
+> 下表里的地址和 sitekey 都是**占位符**（`*.example.*` / `<sitekey-*>`）：真实值是各自的部署信息，
+> 不写在仓库里。脚本通过环境变量 `TS_URL_A` / `TS_KEY_A` / `TS_URL_B` / `TS_KEY_B` / `TS_URL_A_WAF` 读取，
+> 导出方法见 [`../README.md`](../README.md)「自己的靶站地址、sitekey 和测试代理」一节。
 
 | 站 | workers.dev | 自定义域（加 WAF 用） | sitekey | 模式 |
 | --- | --- | --- | --- | --- |
-| A | https://ts-test-a.850183221.workers.dev | https://ts-a.kyuhou.org | `0x4AAAAAAGg8trPhRqBSgTLj` | non-interactive |
-| B | https://ts-test-b.850183221.workers.dev | https://ts-b.kyuhou.org | `0x4AAAAAAGg8t0iSYSdezuny` | managed |
+| A | https://ts-test-a.example.workers.dev | https://ts-a.example.com | `<sitekey-A>` | non-interactive |
+| B | https://ts-test-b.example.workers.dev | https://ts-b.example.com | `<sitekey-B>` | managed |
 
-> 2026-12-08：原 `worker/`（cf-target，`t.kyuhou.org`）已退休，它的 clearance 观测端点
+> 2026-12-08：原 `worker/`（cf-target，`t.example.com`）已退休，它的 clearance 观测端点
 > 已并入本目录的 `worker.js`，两站共用。配套脚本也搬到了本目录：
 > `e2e.mjs`（端到端）、`verify-clearance.mjs`（clearance 重放验收）。
 
@@ -198,9 +204,9 @@ B 站证明 action / cData 会原样回传到 siteverify 并可与期望值比�
 
 ```bash
 # 部署自检（含 secret 配对判断）
-node tools/test-sites/check.mjs https://ts-a.kyuhou.org
-node tools/test-sites/check.mjs https://ts-b.kyuhou.org
+node tools/test-sites/check.mjs https://ts-a.example.com
+node tools/test-sites/check.mjs https://ts-b.example.com
 
 # 端到端：solver 出 token → 靶站 /verify（先起好 solver）
-node tools/test-sites/e2e.mjs https://ts-test-a.kyuhou.org http://127.0.0.1:3000 $API_KEY
+node tools/test-sites/e2e.mjs https://ts-test-a.example.com http://127.0.0.1:3000 $API_KEY
 ```

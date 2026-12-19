@@ -565,8 +565,8 @@ npx wrangler deploy           # 同时部署 workers.dev 子域 + 自定义域�
 
 | 站 | 自定义域 | sitekey | 模式 |
 | --- | --- | --- | --- |
-| A | `https://ts-a.kyuhou.org` | `0x4AAAAAAGg8trPhRqBSgTLj` | non-interactive |
-| B | `https://ts-b.kyuhou.org` | `0x4AAAAAAGg8t0iSYSdezuny` | managed |
+| A | `https://ts-a.example.com` | `<sitekey-A>` | non-interactive |
+| B | `https://ts-b.example.com` | `<sitekey-B>` | managed |
 
 **为什么要自定义域**：`*.workers.dev` 是 Cloudflare 共享域，**加不了 WAF 规则**；只有挂到
 自己 zone 上，才能给该域名加「Managed Challenge」得到真实的**前置整页挑战**。两条规则都加好后，
@@ -616,7 +616,7 @@ curl -s "http://127.0.0.1:3000/turnstile?url=https://<靶站>.workers.dev/&sitek
   -H "x-api-key: $API_KEY"
 # 拿到 token 后 POST /api/verify，再把 Set-Cookie 带上访问 /api/protected 应为 200
 # 或用一键脚本：
-node tools/test-sites/e2e.mjs https://ts-a.kyuhou.org http://127.0.0.1:3000 $API_KEY
+node tools/test-sites/e2e.mjs https://ts-a.example.com http://127.0.0.1:3000 $API_KEY
 ```
 
 **B) 测 cf_clearance（必须挂在「自己的域名」上并开 WAF 挑战）**
@@ -629,15 +629,16 @@ node tools/test-sites/e2e.mjs https://ts-a.kyuhou.org http://127.0.0.1:3000 $API
 
 ```bash
 # solver 现场解 clearance，再用【同一出口 + 同一 UA】反查
-node tools/test-sites/verify-clearance.mjs https://ts-a.kyuhou.org http://127.0.0.1:3000 $API_KEY "socks5://..."
+node tools/test-sites/verify-clearance.mjs https://ts-a.example.com http://127.0.0.1:3000 $API_KEY "socks5://..."
 ```
 
 判定：`ok: true`（200 且无 `cf-mitigated`）+ 不带 cookie 返回 403 挑战 ⇒ **clearance 真实有效**。
 若 `cf_mitigated: "challenge"` ⇒ 假 cookie / 已失效 / **重放端出口或 UA 与出题不一致**。
 
-> 线上验收站现在是 `https://ts-a.kyuhou.org`（非交互）与 `https://ts-b.kyuhou.org`（managed），
-> 两者都挂在 `kyuhou.org` 上并加了 WAF Managed Challenge。`docs/turnstile-investigation.md`
-> §16 / §19 的实测数据来自历史靶站 `t.kyuhou.org`（已退休，结论不受影响）。
+> 文档里用 `ts-a.example.com`（非交互）和 `ts-b.example.com`（managed）代称两个验收站：它们是挂在
+> 自己域名上、加了 WAF Managed Challenge 的自定义域，真实地址不写在仓库里（放进 `tools/targets.env`
+> 或环境变量，见 `tools/README.md`）。`docs/turnstile-investigation.md` §16 / §19 的实测数据来自
+> 历史靶站（文档里记作 `t.example.com`，已退休，结论不受影响）。
 
 ### 14.4 三个坑（都已写进 `tools/test-sites/README.md`）
 

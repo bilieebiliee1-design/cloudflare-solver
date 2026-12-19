@@ -1,10 +1,12 @@
 #!/bin/bash
+# 靶站地址、sitekey、测试代理是自己的部署信息，不写在仓库里：从环境变量读；有 tools/targets.env 就先加载（见 tools/README.md）
+if [ -f "$(dirname "$0")/targets.env" ]; then . "$(dirname "$0")/targets.env"; fi
 # 回答「改 UA 打桩到底有没有成功过」+ 验证新日志的如实输出
 # 每个配置：读一行 profile 日志，然后三个目标各打一次
 set -u
 PORT=500
 TARGETS=(
-  "A|https://ts-test-a.850183221.workers.dev/|0x4AAAAAAGg8trPhRqBSgTLj"
+  "A|${TS_URL_A:?未设置 TS_URL_A，见 tools/README.md}/|${TS_KEY_A:?未设置 TS_KEY_A，见 tools/README.md}"
   "glados|https://glados.one/console/checkin|0x4AAAAAAFF5pkT0bg7fX7nw"
   "cuttly|https://cuttty.com/lFSRAlC|0x4AAAAAAABnHbN4cNchLhd_"
 )
