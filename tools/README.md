@@ -50,9 +50,9 @@ PORT=460 N=10 URL=https://example.com SITEKEY=0x... bash tools/ltest2.sh
 
 ## 已知坑
 
-- **控制挑战量**：短时间内打几十上百次挑战之后会整体衰减，连 headed 也会掉，而且不一定换出口
-  就能恢复（2026-12-19 那次跟着浏览器环境走：WSL 里启动的 Chrome 全掉，同一出口 IP 上
-  Windows 的真实 Chrome 全过）。一次矩阵控制在 24 个任务以内，矩阵之间留间隔；真 sitekey
+- **控制挑战量**：短时间内打几十上百次挑战之后会整体衰减，连 headed 也会掉（2026-12-19 那次：
+  WSL 原生环境的 Chrome 掉了约两小时，期间同一出口上 Windows 的真实 Chrome 全过；出口 IP 自己
+  切换后恢复，经 WARP 出口始终不过）。一次矩阵控制在 24 个任务以内，矩阵之间留间隔；真 sitekey
   连片失败时先用官方 dummy key 打一次对照，再怀疑代码（`docs/turnstile-investigation.md` §7.2、§8）。
 - **点击参数别往快里调**：早期默认每 30ms 点一下、最多 240 下，7 秒 240 次会把 CDP 点到不响应；
   现在默认先静等 4s，再按 `IUAM_CLICK_INTERVAL_MS`（1500ms）点、最多 20 次。

@@ -49,9 +49,9 @@ bash tools/headless/mem-compare.sh
 ## 注意
 
 - **规模要克制**：短时间内打几十上百次挑战之后会整体衰减（排查文档 §7.2），表现是连 headed
-  也开始失败，而且不一定换出口就能恢复（2026-12-19 那次是跟着浏览器环境走的）。一次矩阵别超过
-  24 个任务，矩阵之间歇几分钟。真 sitekey 开始连片失败时，先用官方 dummy key
-  （`1x00000000000000000000AA`）打一次对照：dummy 过、真 key 不过，就不是代码问题。
+  也开始失败。一次矩阵别超过 24 个任务，矩阵之间歇几分钟。真 sitekey 开始连片失败时，先用官方
+  dummy key（`1x00000000000000000000AA`）打一次对照：dummy 过、真 key 不过，就不是代码问题，
+  等一会再测（2026-12-19 那次原生环境掉了约两小时，期间 Windows 的真实 Chrome 照常）。
 - **Xvfb 的坑**：WSLg 可能把 `/tmp/.X11-unix` 以只读方式挂进来，Xvfb 建不了 socket 文件，
   `lib.sh` 的就绪判断同时认抽象 socket（`@/tmp/.X11-unix/X99`）。
 - 差分探针里的 iframe 用 `127.0.0.1` 顶层 + `localhost` 子框凑成跨域。即使启动参数里
@@ -61,4 +61,6 @@ bash tools/headless/mem-compare.sh
   （`USQUE_VERSION`）下载解出来，带 `WARP=1 USQUE_BIN=<路径>/usque WARP_CONFIG=<可写路径>` 起
   solver 即可。有的网络对 Cloudflare 的 MASQUE 端点只放行个别 UDP 端口（这台机器上实测
   UDP/443、2408 握手超时，4500 能通），要带 `WARP_CONNECT_PORT=4500`；被拦时的表现是
-  本地代理端口起来了，但启动自检一直取不到出口 IP。
+  本地代理端口起来了，但启动自检一直取不到出口 IP。注意：在这台开发机上经 WARP 出口打真 sitekey
+  是不过的（原生环境和 Docker 容器里都一样，dummy key 经 WARP 也要 25 s 左右），WARP 出口在这里
+  只能用来验证管线，不能当「干净出口」做对照。

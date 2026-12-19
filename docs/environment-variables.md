@@ -127,6 +127,6 @@
   具体数据见 [`turnstile-investigation.md`](turnstile-investigation.md)。
 - 排查「拿不到 token」按 [`turnstile-investigation.md`](turnstile-investigation.md) §8 的顺序走：
   先用官方 dummy key 和「换个浏览器环境打同一个真 key」做两个对照，分清是代码问题还是 CF 不给这个客户端
-  环境签（短时间打了几十上百次挑战之后会这样，连 headed 也会掉，且不一定换出口就恢复），再看 `DEBUG=1`
+  环境签（短时间打了几十上百次挑战之后会这样，连 headed 也会掉，通常过一阵自己恢复），再看 `DEBUG=1`
   的日志和挂件的 `bodyLen`，
   然后查 sitekey 的**域名白名单**（自定义域忘了加进 widget 的 Domains 时，表现是 `websocket read timed out`）。
