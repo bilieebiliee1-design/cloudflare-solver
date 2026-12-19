@@ -173,6 +173,15 @@ gh workflow run docker            # 或 Actions 页面 → docker → Run workfl
 docker pull ghcr.io/kyuphoenix/cloudflare-solver:latest
 ```
 
+标签规则：`sha-<commit>` 每次都打；`latest` **只在默认分支（`master`）上触发时才打**，
+所以在功能分支上试构建不会动 `latest`。在其它分支上试构建时，用 `--ref` 指定分支，
+`tag` 输入给一个自定义标签（或直接用 `sha-<commit>` 拉）：
+
+```
+gh workflow run docker --ref <分支> -f platforms=linux/amd64 -f tag=<自定义标签>
+docker pull ghcr.io/kyuphoenix/cloudflare-solver:<自定义标签>
+```
+
 镜像体积主要就是浏览器：`/opt/chrome` 341 MB、系统依赖 + 库 ~125 MB、`usque` 12 MB（仅 WARP 用），
 程序本体 ~2 MB；容器 rootfs 实测 ≈ 540 MB（镜像 ~760 MB，含各层残留）。已按「从未被进程映射过的文件」做过精简。
 细节与「删了会坏的东西」清单见 [`docs/architecture.md`](docs/architecture.md)。

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "额外镜像标签（可留空；始终会打 latest 和 sha-<commit>）"
+        description: "额外镜像标签（可留空；始终会打 sha-<commit>；latest 只在默认分支上触发时才打）"
         required: false
         default: ""
       platforms:
@@ -53,9 +53,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # latest 只跟默认分支走：在功能分支上试构建不能把 latest 覆盖成未合并的代码
           tags: |
             type=sha,format=short
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
 
       - name: 构建并推送
