@@ -1,5 +1,5 @@
 #!/bin/bash
-# bare 配置（NO_EMU=all + NO_EXTRA_FLAGS=1 + FETCH_ALL=1）在三个目标上的稳定性
+# bare 配置（NO_EMU=all + 不追加旗标 + FETCH_ALL=1，现在都是默认值）在三个目标上的稳定性
 set -u
 PROXY="https://06h4cqq0hrgu49gn2b2uphho2obkfcpapgqogavp8jorl8mn7j8rm8vn84.by-us-fmt-5-edge-0.bringyour.com:7131"
 A_URL="https://ts-test-a.850183221.workers.dev/"; A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
@@ -10,7 +10,7 @@ stop() { pkill -9 -f 'release/turnstile-solve[r]' 2>/dev/null; pkill -9 -f 'chro
 stop; cd /opt/cloudflare-solver || exit 1
 setsid env DISPLAY=:0 PORT=$PORT MAX_BROWSERS=1 TABS=1 HEADLESS=0 API_KEY=t \
   TURNSTILE_DEVICE_PROFILE=desktop TURNSTILE_MINIMAL_FLAGS=1 TURNSTILE_AUTO_CLICK=0 \
-  TURNSTILE_NO_EMU=all TURNSTILE_NO_EXTRA_FLAGS=1 TURNSTILE_FETCH_ALL=1 \
+  TURNSTILE_NO_EMU=all TURNSTILE_FETCH_ALL=1 \
   CHROME_BIN=/opt/chromium-bin/chrome-linux64/chrome \
   ./target/release/turnstile-solver > /root/bare.log 2>&1 < /dev/null &
 for i in $(seq 1 30); do sleep 1; curl -s -m 2 "http://127.0.0.1:$PORT/health" | grep -q '"status":"ok"' && break; done

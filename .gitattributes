@@ -1,0 +1,4 @@
+# Shell 脚本在任何平台都必须以 LF 检出。
+# Windows 上 core.autocrlf=true 会把它们检出成 CRLF，而 CRLF 的 shebang / 行尾会让脚本
+# 在容器和 WSL 里直接起不来（docker build 用的是工作区文件，entrypoint.sh 首当其冲）。
+*.sh text eol=lf

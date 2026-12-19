@@ -31,7 +31,7 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `timeOut` | 桩模式 `29000` / 真页面 `90000` | 默认失败时间（毫秒）。客户端可用 `?timeout=<秒>`（10–180）覆盖。是**每个阶段**的预算，不是整条链路硬上限 |
+| `timeOut` | `29000` | 默认失败时间（毫秒）。客户端可用 `?timeout=<秒>`（10–180）覆盖。是**每个阶段**的预算，不是整条链路硬上限 |
 | `PROXY_PROBE_TIMEOUT_MS` | `5000` | 代理探活超时，clamp 1000..30000。失败直接返回 `ERROR_PROXY_UNREACHABLE`，不占并行名额 |
 | `IP_FETCH_TIMEOUT_MS` | `2500` | IUAM 顺带探测出口 IP 的预算，`0` = 跳过 |
 
@@ -54,6 +54,7 @@
 | `USQUE_BIN` | 自动查找 | usque 可执行文件。顺序：本变量 → `PATH` → `/app/usque` → `/usr/local/bin/usque` |
 | `WARP_DEVICE_NAME` | `cloudflare-solver` | 注册出来的设备名（在 Cloudflare 后台可见，方便区分/清理） |
 | `WARP_IPV6` | 关 | `1` = 让 usque 只用 IPv6 去连 MASQUE 端点（`-6`）。双栈线路漂移时用来钉死线路 |
+| `WARP_CONNECT_PORT` | `443` | 连 Cloudflare MASQUE 端点用的 UDP 端口。有的网络只放行个别 UDP 端口（实测一例：UDP/443、2408 握手超时，4500 能通），启动自检一直取不到出口 IP 时可以换端口试 |
 | `WARP_PORT` | `0` | 本地代理监听端口，`0` = 自动挑空闲端口 |
 | `WARP_STATE` | — | 旧名字，仅作 `WARP_CONFIG` 的兼容别名。新部署请用 `WARP_CONFIG` |
 
@@ -64,66 +65,50 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `HEADLESS` | `0`（有头） | `1` = 无头。裸 headless 会被 Turnstile 识别（不修补时实测 0/15），所以 `HEADLESS=1` 会自动带上 `TURNSTILE_HEADLESS_TELLS` 的修补，修补后实测与有头等价（见排查文档 §26）。容器内有头由 entrypoint 自动起 Xvfb |
+| `HEADLESS` | `0`（有头） | `1` = 无头。不修补的 headless 会被 Turnstile 识别（受控矩阵 0/10），根因是 UA 里的 `HeadlessChrome`；`HEADLESS=1` 会自动带上 `TURNSTILE_HEADLESS_TELLS` 的修补，修补后实测与有头等价（72/72，见排查文档 §22）。容器内有头由 entrypoint 自动起 Xvfb。也接受小写的 `headless` |
 | `TURNSTILE_HEADLESS_TELLS` | 全开 | 仅 `HEADLESS=1` 时生效。headless 痕迹修补的分量：`ua`（UA 里的 `HeadlessChrome` → `Chrome`，落在启动参数上）/ `screen`（虚拟屏幕，见 `HEADLESS_SCREEN`）/ `pointer`（`(pointer: fine)`、`(hover: hover)`）/ `scrollbars`（保留滚动条）/ `audio`（不静音）。`0` = 全关，即原始 headless（过不了，只留作对照）；也可以逗号列表只开几项做单变量实验 |
 | `HEADLESS_SCREEN` | `1920x1080` | 仅 headless：虚拟屏幕尺寸（`宽x高`）。headless 自带的屏幕固定是 800x600；有头时屏幕尺寸来自显示服务器 |
 | `CHROME_BIN` | 自动查找 | 浏览器可执行文件。镜像内置 `/opt/chrome/chrome`；只有自挂别的 Chrome/Chromium 才需要覆盖。别名 `CHROME_PATH` |
 | `DEVICE_TIMEZONE` | `Asia/Kolkata` | 浏览器时区（指纹的一部分） |
-| `XVFB_SCREEN` | `1920x1080x24` | 仅容器：entrypoint 起的虚拟屏幕尺寸，**必须不小于 `TURNSTILE_REAL_WINDOW`** |
+| `XVFB_SCREEN` | `1920x1080x24` | 仅容器：entrypoint 起的虚拟屏幕尺寸，**必须不小于 `TURNSTILE_WINDOW`** |
 
 ### 指纹与旗标
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `TURNSTILE_DEVICE_PROFILE` | `desktop` | `desktop` / `mobile`（无法识别的值一律按 `desktop`）。参数都是代码内置常量；早期那个「从 devices.json 随机挑手机」的 `random` 档已删除 |
-| `TURNSTILE_NO_EMU` | `all` | 关掉哪几路 CDP 覆盖（`ua,headers,fp,locale,tz,media,touch` 或 `all`）。**桩模式默认全关**（用浏览器真实指纹）；桩模式下**改 UA 单独就是致命的**，见排查文档 §14 |
-| `TURNSTILE_MINIMAL_FLAGS` | `0` | 极简旗标集（实测最优）。`real` 页面模式会自动开启，桩模式要手动设 `1` |
-| `TURNSTILE_FULL_FLAGS` | `0` | 打开「业界标配」旗标集。实测净负面：桩模式拿不到 token，真页面模式靶站 B 从 16.7s 降到 4.0s |
-| `TURNSTILE_EXTRA_FLAGS` | `0` | 追加额外旗标（调试用） |
+| `TURNSTILE_NO_EMU` | `all` | 关掉哪几路 CDP 覆盖（`ua,headers,fp,metrics,locale,tz,media,touch` 或 `all`）。**默认全关**，桩模式和 IUAM 都用浏览器真实指纹；桩模式下**改 UA 单独就是致命的**，见排查文档 §14 |
+| `TURNSTILE_MINIMAL_FLAGS` | 关 | 极简旗标集本来就是默认，平时不用设。只有同时设了 `TURNSTILE_FULL_FLAGS=1` 时才有意义：再设本项（`=1`）就把旗标拉回极简集，留作单变量对照 |
+| `TURNSTILE_FULL_FLAGS` | `0` | 置 1 改用「业界标配」的完整旗标集（关 GPU、关站点隔离等）。实测净负面：完整旗标集会让 Turnstile 从「静默签 token」变成「要求交互」 |
+| `TURNSTILE_WINDOW` | `1380x1000` | 窗口尺寸（`宽x高`）。极简旗标集下会显式传 `--window-size` 把窗口固定住：不传时 Chrome 用显示服务器的默认大小，每次 resize 都会让 Turnstile 挂件重新初始化。设了 `TURNSTILE_FULL_FLAGS=1` 时不生效 |
+| `TURNSTILE_EXTRA_FLAGS` | `0` | 置 1 追加一组旧的「标配」旗标（`--disable-blink-features=AutomationControlled`、`--ignore-certificate-errors`、`--hide-scrollbars`、WebRTC 策略等）。默认不追加 —— 实测加了反而拿不到 token；要走自签证书的 MITM 代理时才需要 |
 | `TURNSTILE_FETCH_ALL` | 桩模式 `1` / IUAM 模式 `0` | Fetch 拦截范围（调试用）：`1` = 拦所有请求 |
 
-## Turnstile（桩模式）
+## Turnstile（打桩）
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `TURNSTILE_PAGE_MODE` | 桩模式 | 设 `real` = 加载真实页面并点真实挂件。**交互型（managed/可点）挂件只有这条路**。注意：真页面模式下若目标站有前置整页挑战，会报 `no Turnstile widget on page` |
 | `TURNSTILE_NAV_WAIT_MS` | `0` | 导航后额外等待 domContentEventFired 的时间 |
 | `TURNSTILE_AUTO_CLICK` | `1` | 自动点击兜底。默认「先被动后点击」：先静等 `TURNSTILE_CLICK_DELAY_MS` 让 CF 自己签，等不到才点 |
 | `TURNSTILE_CLICK_DELAY_MS` | `4000` | 首次点击前的静默窗口，clamp 0..60000。**别设成 0** |
-| `TURNSTILE_CLICK_TIMEOUT_MS` | `0` | 等待并点击挂件的预算，`0` = 关闭点击路径 |
-| `TURNSTILE_CLICK_ACTION_TIMEOUT_MS` | `250` | 单次点击动作（移动/按下/抬起）预算 |
-| `TURNSTILE_CLICK_INTERVAL_MS` | `800` | 两次点击之间的间隔，clamp 100..10000 |
-| `TURNSTILE_CLICK_MAX_ATTEMPTS` | `20` | 最多点几次，clamp 1..1000 |
+| `TURNSTILE_CLICK_TIMEOUT_MS` | `8` | 挂件渲染后，先用 DOM 找一次挂件 iframe、找到就点一下；这是那几条 CDP 命令各自的超时预算（毫秒）。`0` = 关掉这一步（`DOM.enable` 也随之不开）。之后的循环点击由 `TURNSTILE_AUTO_CLICK` 管，不受它限制 |
+| `TURNSTILE_CLICK_ACTION_TIMEOUT_MS` | `250` | 单次点击动作（移动/按下/抬起）预算，打桩和 IUAM 共用 |
+| `TURNSTILE_CLICK_MAX_ATTEMPTS` | `20` | 最多点几次，clamp 1..1000（打桩的循环点击和 IUAM 共用） |
 | `TURNSTILE_TOKEN_POLL_MS` | `400` | 桩模式 token 轮询间隔，clamp 100..10000 |
 | `TURNSTILE_PARALLELISM` | `1` | 一次请求含多个 sitekey 时的并行渲染数，clamp 1..8 |
 | `TURNSTILE_STAGGER_MS` | `0` | 多个挂件渲染之间的错峰间隔，上限 500 |
 | `TURNSTILE_DUMP_PAGE` | 关 | 把生成的桩页面 dump 到 `/tmp/stub-page.html` 便于对照排查 |
 
-## 真页面模式（`TURNSTILE_PAGE_MODE=real`）
-
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `TURNSTILE_REAL_PASSIVE_MS` | `15000` | 先静等只看 token 的窗口，过了才动鼠标 |
-| `TURNSTILE_REAL_MAX_CLICKS` | `8` | 点击预算。**不要设成 0** —— 会让一次点击都不发生、必然超时 |
-| `TURNSTILE_REAL_WINDOW` | `1380x1000` | 窗口尺寸 |
-| `TURNSTILE_REAL_VIEWPORT` | `1366x900` | 视口尺寸 |
-| `TURNSTILE_REAL_CLICK_OFFSET` | `33` | 点击坐标偏移 |
-| `TURNSTILE_REAL_SETBOUNDS` | `1` | 是否 `Browser.setWindowBounds`。WSLg/Xvfb 上会随机挪窗，默认行为已按实测收敛 |
-
 ## IUAM / cf_clearance
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `IUAM_AUTO_CLICK` | 跟随 `TURNSTILE_AUTO_CLICK` | IUAM 是否自动点击 |
-| `IUAM_CLICK_INTERVAL_MS` | `1500` | 点 checkbox 的间隔 |
+| `IUAM_AUTO_CLICK` | `1` | IUAM 是否自动点击挂件（与 `TURNSTILE_AUTO_CLICK` 各自独立） |
+| `IUAM_CLICK_INTERVAL_MS` | `1500` | **打桩模式**循环点击的间隔（毫秒），clamp 200..10000。变量名是历史遗留（原来的 `TURNSTILE_CLICK_INTERVAL_MS` 已并入这里）；IUAM 自己的点击节奏不用它，是写死的：挂件位置变了、或距上次点击 ≥10s 才再点 |
 | `IUAM_CLICK_OFFSET` | `21,33` | 点击坐标偏移（调试） |
-| `IUAM_SYSTEM_CLICK` | `1`（Linux） | 走系统级点击（X server 合成事件）而不是 CDP 合成事件；`0` 关闭 |
-| `IUAM_QUIET_MS` | `12000` | 导航后一次 CDP 命令都不发的静默窗口。**挑战页里执行任何 JS 都会立即换发新挑战**，见排查文档 §17 |
-| `IUAM_EVENT_POLL_MS` | `5000` | 静默结束后的事件兜底轮询间隔 |
-| `IUAM_POST_CLICK_QUIET_MS` | `20000` | 点击后的静默窗口 |
-| `IUAM_NO_FETCH` | `0` | 置 `1` = 关掉 IUAM 期间的 Fetch 拦截 |
+| `IUAM_QUIET_MS` | `12000` | 导航后一次 CDP 命令都不发的静默窗口（毫秒），clamp 0..120000，给 CF 把托管挑战初始化完。挑战页里**执行任何 JS 都会立即换发新挑战**，见排查文档 §16 |
+| `IUAM_NO_FETCH` | `0` | 仅诊断用。IUAM 默认就**不开** Fetch 拦截（只有挂了需要 CDP 注入鉴权的代理时才开）。注意**实际效果与名字相反**：置 `1` 是强制打开 IUAM 的 Fetch 拦截，用来复现「开了拦截挂件不出来」的老问题 |
 | `IUAM_STUB_API_JS` | `0` | 用启动时缓存的 api.js 顶掉真请求。`1` 会让挂件停在「Just a moment...」，默认走网络 |
-| `IUAM_VERIFY` | `1` | 拿到 `cf_clearance` 后是否验证页面真的过了。关掉 = 旧行为（一出现 cookie 就返回，可能交出无效 cookie） |
 | `IUAM_DEBUG_DOM` | 关 | dump 挑战页 DOM（调试） |
 | `IUAM_DEBUG_SHOT` | 关 | dump 截图（调试） |
 
@@ -132,14 +117,16 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `DEBUG` | 关 | 任意值即开启：每次求解打日志与分阶段耗时，`Device profile:` 一行会如实标明档位和实际生效的覆盖组 |
-| `LOG_LEVEL` | 空 | 日志等级（调试用） |
 | `COLUMNS` | 终端宽度 | 覆盖日志的终端宽度（换行计算用） |
 
 ---
 
 ## 关于「哪些不该动」
 
-- `TURNSTILE_FULL_FLAGS=1`、`TURNSTILE_NO_EMU` 的随意改动、`TURNSTILE_PAGE_MODE=real` 用在非交互站上，
-  都属于**实测净负面**，具体数据见 [`turnstile-investigation.md`](turnstile-investigation.md)。
-- 排查「拿不到 token」的推荐顺序：先看 `DEBUG=1` 的日志与 `__tsEvents`，再怀疑 sitekey 的
-  **域名白名单**（自定义域忘了加进 widget 的 Domains 时，表现是 `websocket read timed out`），最后才怀疑 IP。
+- `TURNSTILE_FULL_FLAGS=1`、`TURNSTILE_EXTRA_FLAGS=1`、随意改 `TURNSTILE_NO_EMU`，都属于**实测净负面**，
+  具体数据见 [`turnstile-investigation.md`](turnstile-investigation.md)。
+- 排查「拿不到 token」按 [`turnstile-investigation.md`](turnstile-investigation.md) §8 的顺序走：
+  先用官方 dummy key 和「换个浏览器环境打同一个真 key」做两个对照，分清是代码问题还是 CF 不给这个客户端
+  环境签（短时间打了几十上百次挑战之后会这样，连 headed 也会掉，且不一定换出口就恢复），再看 `DEBUG=1`
+  的日志和挂件的 `bodyLen`，
+  然后查 sitekey 的**域名白名单**（自定义域忘了加进 widget 的 Domains 时，表现是 `websocket read timed out`）。

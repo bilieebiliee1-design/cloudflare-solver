@@ -1,8 +1,7 @@
 #!/bin/bash
-# 新默认值下的全量验证：只设 mode/headless，其它都给默认
+# 新默认值下的全量验证：只开有头，其它都给默认（桩模式）
 set -u
 A_URL="https://ts-test-a.850183221.workers.dev/"; A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
-B_URL="https://ts-test-b.850183221.workers.dev/"; B_KEY="0x4AAAAAAGg8t0iSYSdezuny"
 G_URL="https://glados.one/console/checkin";        G_KEY="0x4AAAAAAFF5pkT0bg7fX7nw"
 C_URL="https://cuttty.com/lFSRAlC";                C_KEY="0x4AAAAAAABnHbN4cNchLhd_"
 PORT=485
@@ -24,8 +23,4 @@ for i in 1 2 3; do hit "A#$i" "$A_URL" "$A_KEY"; done
 for i in 1 2 3; do hit "glados#$i" "$G_URL" "$G_KEY"; done
 for i in 1 2 3; do hit "cuttly#$i" "$C_URL" "$C_KEY"; done
 
-echo "===== 真页面模式（全新默认值）====="
-start /root/dv-real.log TURNSTILE_PAGE_MODE=real
-for i in 1 2; do hit "A#$i" "$A_URL" "$A_KEY"; done
-for i in 1 2; do hit "B#$i" "$B_URL" "$B_KEY"; done
 stop

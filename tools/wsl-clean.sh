@@ -7,7 +7,7 @@ echo "node:   $(pgrep -c -f 'node' || echo 0)"
 free -m | sed -n 2p
 
 for pat in 'release/turnstile-solver' 'chrome-linux64' 'chrome-win' 'ms-playwright' \
-           'chromium-bin' 'cf-cloak' 'cfc-challenge' 'real-click-test' 'rc-'; do
+           'chromium-bin' 'cf-cloak' 'cfc-challenge' 'rc-'; do
   pkill -9 -f "$pat" 2>/dev/null
 done
 sleep 4

@@ -2,8 +2,6 @@
 set -u
 B_URL="https://ts-test-b.850183221.workers.dev/"
 B_KEY="0x4AAAAAAGg8t0iSYSdezuny"
-A_URL="https://ts-test-a.850183221.workers.dev/"
-A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
 PORT=473
 stop() { pkill -9 -f 'release/turnstile-solve[r]' 2>/dev/null; pkill -9 -f 'chrome-linu[x]64' 2>/dev/null; sleep 3; }
 start() { local log="/root/bc-$1.log"; shift; stop; cd /opt/cloudflare-solver || exit 1
@@ -26,13 +24,9 @@ hit() { local S E R T V="-"; S=$(date +%s%3N)
 
 echo "===== B 桩模式 + 收敛点击（1000ms x 15）====="
 start bclick TURNSTILE_DEVICE_PROFILE=desktop TURNSTILE_MINIMAL_FLAGS=1 \
-  TURNSTILE_CLICK_INTERVAL_MS=1000 TURNSTILE_CLICK_MAX_ATTEMPTS=15 || exit 1
+  IUAM_CLICK_INTERVAL_MS=1000 TURNSTILE_CLICK_MAX_ATTEMPTS=15 || exit 1
 hit "B(+action+cdata)" "$B_URL" "$B_KEY" ',"action":"test-login","cdata":"trace-v1"' "$B_URL"
 hit "B(+action+cdata)" "$B_URL" "$B_KEY" ',"action":"test-login","cdata":"trace-v1"' "$B_URL"
 echo "点击次数: $(grep -c mouseMoved /root/bc-bclick.log 2>/dev/null)"
 
-echo "===== 真页面模式（不强制 desktop profile）====="
-start real2 TURNSTILE_PAGE_MODE=real TURNSTILE_MINIMAL_FLAGS=1 || exit 1
-hit "A(real,mobile)" "$A_URL" "$A_KEY" "" "$A_URL"
-hit "B(real,mobile)" "$B_URL" "$B_KEY" "" "$B_URL"
 stop

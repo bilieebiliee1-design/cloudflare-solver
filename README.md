@@ -23,8 +23,9 @@ docker compose pull && docker compose up -d
 docker run -d -p 3000:3000 -e API_KEY=<你的密钥> ghcr.io/kyuphoenix/cloudflare-solver:latest
 ```
 
-> 为什么默认有头：裸 headless 会被 Turnstile 识别（实测 headless 0/15、headed 15/15）。`HEADLESS=1` 现在会在
-> 启动参数层自动修补这些特征，修补后实测与有头等价。详见 [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md) §26。
+> 为什么默认有头：有头是被反复压测过的形态。不修补的裸 headless 会被 Turnstile 识别（受控矩阵 0/10，
+> headed 46/46），但根因只是 UA 里的 `HeadlessChrome` —— `HEADLESS=1` 会在启动参数层自动修补这些特征，
+> 修补后实测与有头等价（72/72）。详见 [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md) §22。
 
 ### 其它平台
 
@@ -69,12 +70,12 @@ curl "http://localhost:3000/cf_clearance?url=https://nowsecure.nl" \
 | `PORT` | `3000` | 容器内 HTTP 端口 |
 | `MAX_BROWSERS` | `2` | 最大浏览器数（含默认浏览器）：`>=2` = 1 个默认浏览器 + `MAX_BROWSERS-1` 个代理浏览器；`1` = 没有默认浏览器，所有请求走代理车道 |
 | `TABS` | `4` | **每个浏览器进程**的最大同时求解任务数；总并发上限 = `MAX_BROWSERS × TABS`（= `/health` 的 `capacity`）。同一条代理的任务会进同一个浏览器并行求解（最多 `TABS` 个） |
-| `timeOut` | 29 s / 90 s | 默认失败时间（毫秒）：桩模式 29 s，真页面模式 90 s |
+| `timeOut` | `29000` | 默认失败时间（毫秒），即 29 s；请求里的 `timeout`（秒）可以覆盖 |
 | `DEFAULT_PROXY` | 空 | 默认出口代理（`http/https/socks4/socks5`，可带 `user:pass@`） |
 | `WARP` | **`1`（默认启用）** | 无自带代理的请求统一走内置 WARP 出口；设 `0` 关闭，回到直连 / `DEFAULT_PROXY` |
 | `HEADLESS` | `0` | 有头；设 1 = 无头，自动修补 headless 可检测特征（`TURNSTILE_HEADLESS_TELLS`，默认全开），修补后与有头等价 |
 
-**全部变量（60+ 项，含超时、指纹、桩/真页面、IUAM 微调、调试）见
+**全部变量（含超时、指纹与旗标、打桩与 IUAM 微调、调试）见
 [`docs/environment-variables.md`](docs/environment-variables.md)**，`.env.example` 里已列出可选项。
 
 ### `https://` 代理

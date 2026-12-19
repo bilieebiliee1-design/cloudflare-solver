@@ -143,11 +143,8 @@ impl ChromeWorker {
         // 很强的自动化信号（实测：同一批 sitekey、同一出口 IP，完整旗标集下 Turnstile
         // 从「静默签 token」变成「要求交互」）。
         //
-        // 默认行为：real 页面模式自动开；其余模式用 TURNSTILE_MINIMAL_FLAGS=1 单独打开。
-        // 拆分这两个开关的目的就是能单变量测「桩路径 + 极简旗标」。
-        let real_page_mode = std::env::var("TURNSTILE_PAGE_MODE")
-            .map(|value| value.eq_ignore_ascii_case("real"))
-            .unwrap_or(false);
+        // 默认就是极简旗标集；只有 TURNSTILE_FULL_FLAGS=1 才回到完整旗标集
+        // （这时 TURNSTILE_MINIMAL_FLAGS=1 可以再把它拉回来，留着做单变量对照）。
         let minimal_flags_env = std::env::var("TURNSTILE_MINIMAL_FLAGS")
             .map(|value| {
                 matches!(
@@ -161,7 +158,7 @@ impl ChromeWorker {
         let full_flags = std::env::var("TURNSTILE_FULL_FLAGS")
             .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
             .unwrap_or(false);
-        let clean_profile = !full_flags || real_page_mode || minimal_flags_env;
+        let clean_profile = !full_flags || minimal_flags_env;
 
         let mut args = vec![
             "--allow-pre-commit-input".to_string(),
@@ -213,7 +210,7 @@ impl ChromeWorker {
             }
             // headless 默认对外报 `(pointer: coarse)` / `(hover: none)`：
             // 一个有鼠标点击行为却「没有指针能力」的浏览器，是 Turnstile 最爱的
-            // 机器人特征之一（headless vs headed 差分实测，见 docs §23 / §26）。
+            // 机器人特征之一（headless vs headed 差分实测，见 docs §20 / §22）。
             // Blink 枚举值：PointerType none=1 coarse=2 fine=4；HoverType none=1 hover=2。
             if tells.pointer {
                 args.push(
@@ -232,12 +229,11 @@ impl ChromeWorker {
         args.push("--disable-extensions".to_string());
         args.push("about:blank".to_string());
 
-        // 这几个是无条件追加的（real 模式也有）。其中
+        // 这几个是无条件追加的。其中
         // --disable-blink-features=AutomationControlled 是经典的可检测信号：
         // 它会让 navigator.webdriver 的取值路径和真实 Chrome 不同。
         // 独立探针一个都不加，所以留一个开关用来分离变量。
         // 默认**不追加**（实测反而更好）：
-        //   real 模式：靶站 A 5.4→5.8s（持平）、B 16.7→4.0s（快 4 倍）
         //   桩模式：这组旗标 + CDP 覆盖叠加会让真 sitekey 拿不到 token
         // 其中 --disable-blink-features=AutomationControlled 与 --hide-scrollbars
         // 都是经典可检测信号（后者让 clientWidth == innerWidth）。
@@ -266,13 +262,11 @@ impl ChromeWorker {
                 "--enforce-webrtc-ip-permission-check".to_string(),
             ]);
         } else {
-            // 窗口尺寸必须显式固定。不传 --window-size 时，Chrome 会用显示服务器的
-            // 默认大小（WSLg 上 1265x1580，Xvfb 上又另一个值），随后
-            // Browser.setWindowBounds 又把它改成 1380x1000，两边互相拉扯，窗口在两个
-            // 尺寸之间反复跳变。每一次 resize 都会让 Turnstile 挂件重新初始化，把已经
-            // 累积起来的点击状态打回 unsolved。
+            // 窗口尺寸显式固定。不传 --window-size 时 Chrome 会用显示服务器的默认大小
+            // （WSLg 上 1265x1580，Xvfb 上又另一个值），每次 resize 都会让 Turnstile
+            // 挂件重新初始化，把已经累积起来的点击状态打回 unsolved。
             // 注意：Chrome 的旗标格式是 WIDTH,HEIGHT（逗号），写成 1380x1000 会被静默忽略。
-            let window = std::env::var("TURNSTILE_REAL_WINDOW")
+            let window = std::env::var("TURNSTILE_WINDOW")
                 .unwrap_or_else(|_| "1380x1000".to_string())
                 .replace('x', ",")
                 .replace('X', ",");
@@ -282,7 +276,7 @@ impl ChromeWorker {
         // 沙箱相关的旗标只有 Linux 需要；Windows 上带 --no-sandbox 会弹安全提示。
         // 容器里通常以 root 运行，没有 --no-sandbox 时 Chrome 直接拒绝启动
         // （"Running as root without --no-sandbox is not supported"），
-        // 所以这一组在 real 模式下也必须保留。
+        // 所以这一组在任何模式下都必须保留。
         if cfg!(target_os = "linux") {
             args.push("--no-sandbox".to_string());
             args.push("--no-zygote".to_string());
@@ -434,7 +428,7 @@ impl ChromeWorker {
             .port
             .ok_or_else(|| "browser not started (no port)".to_string())?;
         let ws = browser_ws_url(port, self.timeout)?;
-        self.browser_cdp = Some(DevTools::connect(&ws, self.timeout, self.headless)?);
+        self.browser_cdp = Some(DevTools::connect(&ws, self.timeout)?);
         Ok(())
     }
 
@@ -524,12 +518,6 @@ pub(crate) struct DevTools {
     pub(crate) interception_state: Option<crate::solver::RouteState>,
     // proxies we've already sent creds for, so we don't loop on authRequired
     pub(crate) attempted_authentications: Vec<String>,
-    pub(crate) headless: bool,
-    // 虚拟指针：人类化轨迹的起点必须继承上一次落点（每次都从同一个固定点
-    // 「传送」过去，在 CF 的 pointermove 遥测里是显眼的机器特征）
-    pub(crate) pointer: Option<(f64, f64)>,
-    // xorshift64* 状态，给轨迹的抖动/弓形/overshoot 用
-    pub(crate) rng: u64,
 }
 
 /// headless 与 headed 的差异修补分量（`TURNSTILE_HEADLESS_TELLS`）。
@@ -550,7 +538,7 @@ pub(crate) struct DevTools {
 ///
 /// 为什么全部走启动参数而不是 CDP 仿真：CDP 的 UA/设备仿真只作用于当前页面会话，
 /// 到不了跨域的 OOPIF iframe —— 而 Turnstile 的检测代码恰恰跑在那种 iframe 里。
-/// 实测（2026-12-19，docs/turnstile-investigation.md §26）：只修 `ua` 一项，桩模式靶站 A
+/// 实测（2026-12-19，docs/turnstile-investigation.md §22）：只修 `ua` 一项，桩模式靶站 A
 /// 就从 0/6 变成 6/6；`ua` 必须修，其余四项是「和 headed 保持一致」的保险。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HeadlessTells {
@@ -618,21 +606,12 @@ fn parse_headless_screen(raw: &str) -> Option<String> {
 }
 
 impl DevTools {
-    pub(crate) fn connect(url: &str, timeout: Duration, headless: bool) -> Result<Self, String> {
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x5DEECE66D)
-            ^ (std::process::id() as u64) << 32
-            | 1;
+    pub(crate) fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
         Ok(Self {
             ws: WebSocket::connect(url, timeout)?,
             next_id: 1,
             interception_state: None,
             attempted_authentications: Vec::new(),
-            headless,
-            pointer: None,
-            rng: seed,
         })
     }
 
@@ -745,43 +724,6 @@ impl DevTools {
         Ok(())
     }
 
-    /// 在一段窗口内「收而不发」：把这段时间到达的事件都读出来，返回 (method, params)。
-    ///
-    /// 只给调试取证用（`TURNSTILE_TRACE_DIR`）：比如抓挑战平台自己的 console 报错
-    /// 和网络失败 —— 那是「CF 主动拒绝」的直接证据，比看挂件状态更硬。
-    pub(crate) fn drain_events(&mut self, window: Duration) -> Vec<(String, String)> {
-        let deadline = Instant::now() + window;
-        let mut out = Vec::new();
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            let slice = std::cmp::min(deadline - now, Duration::from_millis(150));
-            match self.read_message(now + slice) {
-                Ok(message) => {
-                    let Ok(value) = json::parse(&message) else {
-                        continue;
-                    };
-                    let Some(method) = value.get("method").and_then(|item| item.as_str()) else {
-                        continue;
-                    };
-                    let params = value
-                        .get("params")
-                        .map(|item| item.stringify())
-                        .unwrap_or_default();
-                    out.push((method.to_string(), params));
-                    if out.len() >= 400 {
-                        break;
-                    }
-                }
-                // 小窗口读超时 = 这段时间没有更多事件
-                Err(_) => break,
-            }
-        }
-        out
-    }
-
     pub(crate) fn wait_for_event(&mut self, method: &str, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -881,152 +823,7 @@ impl DevTools {
             println!("[Input +{:>6}ms] mouseReleased -> {:?}", t0.elapsed().as_millis(), r.as_ref().err());
         }
         r?;
-
-        self.pointer = Some((x, y));
         Ok(())
-    }
-
-    // ----------------------------------------------------------------
-    // 人类化指针（minimum-jerk 轨迹）
-    //
-    // CF 的绕测会把指针轨迹当特征：跳过中间帧直接落在复选框上、每次点击都从同一个
-    // 固定点↔传送“过去，都是自动化标记。人类手部移动可以用 minimum-jerk 速度剖面
-    // 很好地近似（先加速、再减速到零），所以轨迹这么生成：
-    //
-    //   1. 起点 = 上一次的落点（首次在视口里随便一个位置）；
-    //   2. 路径加一个垂直方向的弓形偏移（真实胳膊不是直线运动）；
-    //   3. 每 ~16ms 一个采样点（≈60Hz，和真实 pointermove 一个量级），加亚像素抖动；
-    //   4. 部分次数会 overshoot 几像素再回修正（落地振荡）；
-    //   5. 按下前随机 hover 90~280ms（人不会一到就按）。
-
-    fn rand_unit(&mut self) -> f64 {
-        let mut x = if self.rng == 0 { 0x9E37_79B9_7F4A_7C15 } else { self.rng };
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11;
-        (v as f64) / ((1u64 << 53) as f64)
-    }
-
-    fn rand_range(&mut self, lo: f64, hi: f64) -> f64 {
-        lo + self.rand_unit() * (hi - lo)
-    }
-
-    fn pointer_now(&mut self) -> (f64, f64) {
-        if let Some(p) = self.pointer {
-            return p;
-        }
-        let p = (self.rand_range(120.0, 900.0), self.rand_range(120.0, 620.0));
-        self.pointer = Some(p);
-        p
-    }
-
-    /// 把指针按人类轨迹移到 `(x, y)`（不含按下/松开）。
-    pub(crate) fn move_pointer_human(
-        &mut self,
-        x: f64,
-        y: f64,
-        timeout: Duration,
-    ) -> Result<(), String> {
-        let dbg = std::env::var("DEBUG").is_ok();
-        let t0 = Instant::now();
-        let (sx, sy) = self.pointer_now();
-        let dx = x - sx;
-        let dy = y - sy;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1.0 {
-            // 已经在目标上：只做一个 ±1px 的微调，避免“零位移点击”这种非人类形状
-            let px = x + self.rand_range(-1.0, 1.0);
-            let py = y + self.rand_range(-1.0, 1.0);
-            self.send_mouse_moved(px, py, timeout)?;
-            self.pointer = Some((x, y));
-            return Ok(());
-        }
-
-        // 人类完成 300px 左右的移动大约 300~500ms；按距离线性外推，再夹在 160~620ms
-        let duration_ms = (110.0 + dist * 0.55).clamp(160.0, 620.0);
-        // 距离很短时不该还有十几个采样点（2px 的位移人类顶多 3 个点）
-        let steps = if dist < 20.0 {
-            2 + (self.rand_unit() * 3.0) as u32
-        } else {
-            ((duration_ms / 16.0).round() as u32).clamp(8, 40)
-        };
-        // 弓形偏移：位移的 2%~6%，随机方向
-        let bow = dist * self.rand_range(0.02, 0.06) * if self.rand_unit() < 0.5 { -1.0 } else { 1.0 };
-        let nx = -dy / dist;
-        let ny = dx / dist;
-        // 约 30% 的次数冲到目标前方（位移的 3%~10%，封顶 12px），再回修正。
-        // 短距离（<25px）不算 overshoot —— 2px 的位移冲 10px 出奇。
-        let overshoot = if dist > 25.0 && self.rand_unit() < 0.30 {
-            (dist * self.rand_range(0.03, 0.10)).min(12.0)
-        } else {
-            0.0
-        };
-        let ex = x + dx / dist * overshoot;
-        let ey = y + dy / dist * overshoot;
-
-        let step_sleep = Duration::from_millis((duration_ms / steps as f64).round() as u64);
-        for step in 1..=steps {
-            let t = step as f64 / steps as f64;
-            // minimum-jerk: 10t³ - 15t⁴ + 6t⁵
-            let s = 10.0 * t * t * t - 15.0 * t.powi(4) + 6.0 * t.powi(5);
-            let bow_off = bow * (std::f64::consts::PI * t).sin();
-            let px = sx + (ex - sx) * s + nx * bow_off + self.rand_range(-0.6, 0.6);
-            let py = sy + (ey - sy) * s + ny * bow_off + self.rand_range(-0.6, 0.6);
-            self.send_mouse_moved(px, py, timeout)?;
-            std::thread::sleep(step_sleep);
-        }
-
-        // 回修正：overshoot 的补偿，误差逐次变小（落地振荡）
-        if overshoot > 0.0 {
-            let fixes = 2 + (self.rand_unit() * 3.0) as u32;
-            for i in 1..=fixes {
-                let k = i as f64 / (fixes + 1) as f64;
-                let px = ex + (x - ex) * k + self.rand_range(-1.2, 1.2) * (1.0 - k);
-                let py = ey + (y - ey) * k + self.rand_range(-1.2, 1.2) * (1.0 - k);
-                self.send_mouse_moved(px, py, timeout)?;
-                std::thread::sleep(Duration::from_millis(18 + (self.rand_unit() * 22.0) as u64));
-            }
-        }
-
-        // 真正落在目标上（±0.7px，不要求像素级精确）
-        let fx = x + self.rand_range(-0.7, 0.7);
-        let fy = y + self.rand_range(-0.7, 0.7);
-        self.send_mouse_moved(fx, fy, timeout)?;
-        self.pointer = Some((x, y));
-        if dbg {
-            println!(
-                "[Pointer +{:>6}ms] human path ({:.0},{:.0}) -> ({:.0},{:.0}) dist={:.0} steps={} bow={:.1} over={:.1}",
-                t0.elapsed().as_millis(),
-                sx,
-                sy,
-                x,
-                y,
-                dist,
-                steps,
-                bow,
-                overshoot
-            );
-        }
-        Ok(())
-    }
-
-    fn send_mouse_moved(&mut self, x: f64, y: f64, timeout: Duration) -> Result<(), String> {
-        let params = format!(
-            "{{\"type\":\"mouseMoved\",\"modifiers\":0,\"buttons\":0,\"button\":\"none\",\"x\":{:.1},\"y\":{:.1}}}",
-            x, y
-        );
-        self.call("Input.dispatchMouseEvent", &params, timeout)?;
-        Ok(())
-    }
-
-    /// 人类化点击：轨迹 + hover 停顿 + 抖动按压时长。
-    pub(crate) fn click_human(&mut self, x: f64, y: f64, timeout: Duration) -> Result<(), String> {
-        self.move_pointer_human(x, y, timeout)?;
-        let hover = self.rand_range(90.0, 280.0);
-        std::thread::sleep(Duration::from_millis(hover as u64));
-        self.click(x, y, timeout)
     }
 
     /// AX 快照：页面标题（RootWebArea 的 name）+ 所有 iframe 的视口盒子。

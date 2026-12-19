@@ -645,14 +645,13 @@ impl SolverPool {
         started_at: Instant,
     ) -> Result<SolveOutcome, SolveError> {
         let result = (|| -> Result<SolveOutcome, String> {
-            let mut page_cdp = DevTools::connect(&context_page.ws_url, timeout, self.headless)?;
+            let mut page_cdp = DevTools::connect(&context_page.ws_url, timeout)?;
             run_solve_on_cdp(
                 &mut page_cdp,
                 request,
                 turnstile_script,
                 product.as_deref(),
                 timeout,
-                self.headless,
                 started_at,
             )
         })();
@@ -844,19 +843,12 @@ pub fn run_solve_on_cdp(
     turnstile_script: &Arc<str>,
     browser_product: Option<&str>,
     timeout: Duration,
-    headless: bool,
     started_at: Instant,
 ) -> Result<SolveOutcome, String> {
-    // TURNSTILE_PAGE_MODE=real: 不打桩页面、不伪造指纹，直接加载真实页面并点击真实挂件
-    if request.mode == "turnstile" && real_page_mode() {
-        return solve_turnstile_real_page(cdp, request, timeout, started_at);
-    }
-
     let device_started = Instant::now();
     let applied = crate::fingerprint::applied_for_mode(browser_product)?;
     let after_device = Instant::now();
 
-    cdp.headless = headless;
     cdp.attempted_authentications.clear();
 
     let setup_started = Instant::now();
@@ -932,12 +924,10 @@ pub fn run_solve_on_cdp(
     //   关掉 UA/headers 是必要的，但单独关不够；再关 fp 或 metrics 之一才能过 ——
     //   这是叠加效应：假页面 + 一层层 CDP 身份覆盖会累积成可检测的不一致。
     //   实测 ts-test-a：默认(full)=FAIL 30s，no=fp,ua,headers → PASS 5.3s。
-    // 真实页面模式不会走到这里（run_solve_on_cdp 一开始就分流了），IUAM 也不受影响。
     // 实测：桩模式把**所有** CDP 覆盖都关掉才稳（"all"）。
     //   NO_EMU=fp,ua,headers 时 cuttly 仍 0/3（30s 超时）；
     //   改成 all 之后 靶站A 3/3、glados 3/3、cuttly 3/3，全部 3-5 秒。
-    // 真实页面模式不会走到这里（run_solve_on_cdp 一开始就分流）。
-    // IUAM（真页面）默认也不做任何 CDP 身份覆盖，理由同桩模式，且更硬：
+    // IUAM 默认也不做任何 CDP 身份覆盖，理由同桩模式，且更硬：
     // 同一台机器、同一个 CfT 浏览器、同一个代理出口，只差「UA/平台伪装」这一项
     // ——不伪装：11.2s 通过、拿到真 clearance；伪装成 Windows Chrome：
     // 68s 仍停在 Just a moment...，连交互挂件都不渲染（iframes=0）。
@@ -976,19 +966,19 @@ pub fn run_solve_on_cdp(
     if want("metrics") {
         setup_calls.push(("Emulation.setDeviceMetricsOverride", &device_metrics));
     }
-    // IUAM 真页面：只有「代理需要 CDP 注入鉴权」时才必须开 Fetch 拦截。
+    // IUAM：只有「代理需要 CDP 注入鉴权」时才必须开 Fetch 拦截。
     // 否则一律不开 —— 实测开拦截（哪怕只是 continueRequest 放行）会让
     // challenges.cloudflare.com 的挑战 iframe 挂住不加载：页面上只剩 CF 的
     // 转圈 logo，「Verify you are human」挂件盒子根本不出现（iframes=0），
     // 于是永远停在 Just a moment...。
-    // 诊断用 IUAM_NO_FETCH=0 可以强制开回去。
+    // 诊断用 IUAM_NO_FETCH=1 可以强制开回去（注意：变量名与实际效果相反）。
     let iuam_needs_fetch = request.mode != "iuam" || proxy_needs_cdp_auth(request.proxy.as_ref());
     let iuam_no_fetch = !env_bool("IUAM_NO_FETCH", false);
     let enable_fetch = iuam_needs_fetch || !iuam_no_fetch;
     if enable_fetch {
         setup_calls.push(("Fetch.enable", &fetch_params));
     } else if std::env::var("DEBUG").is_ok() {
-        println!("[Cloudflare Solver] IUAM 真页面：跳过 Fetch 拦截（没有鉴权代理要处理）");
+        println!("[Cloudflare Solver] IUAM：跳过 Fetch 拦截（没有鉴权代理要处理）");
     }
     if want("fp") {
         setup_calls.push(("Page.addScriptToEvaluateOnNewDocument", &fingerprint_params));
@@ -1078,7 +1068,7 @@ pub fn run_solve_on_cdp(
           });
         })()
         "#;
-        match real_page_eval(cdp, PROBE, Duration::from_secs(3)) {
+        match eval_string(cdp, PROBE, Duration::from_secs(3)) {
             Ok(v) => println!("[StubPage] {}", v),
             Err(e) => println!("[StubPage] probe failed: {}", e),
         }
@@ -1295,142 +1285,8 @@ fn turnstile_navigation_wait_timeout(total_timeout: Duration) -> Duration {
     Duration::from_millis(millis).min(total_timeout)
 }
 
-fn real_page_mode() -> bool {
-    env::var("TURNSTILE_PAGE_MODE")
-        .map(|value| value.eq_ignore_ascii_case("real"))
-        .unwrap_or(false)
-}
-
-// 真实页面模式下的探针：挂件坐标、token。都是通用选择器，不针对任何具体站点。
-// viewport 下的 x,y,宽 —— 高度可能为 0（挂件刚 create、默认 0x0 时点不中），所以只要求宽度
-const REAL_PAGE_JS_WIDGET: &str = r#"
-(() => {
-  const el = document.querySelector('.cf-turnstile, #turnstile-container');
-  if (!el) return '';
-  const r = el.getBoundingClientRect();
-  if (r.width < 50) return '';
-  return Math.round(r.x) + ',' + Math.round(r.y) + ',' + Math.round(r.width);
-})()
-"#;
-
-// 列出页面里所有 iframe 的位置与可见性——判断点击坐标是不是落在 CF 的 iframe 上
-// CF 会把复选框画在 **shadow root 里**的 iframe 中，querySelectorAll('iframe') 抓不到；
-// 这里递归下钻 shadow root + 同源 iframe 文档，把每个 frame 的位置和它所在的 shadow 深度都打出来
-const REAL_PAGE_JS_FRAMES: &str = r#"
-(() => {
-  const out = [];
-  function walk(root, depth) {
-    let nodes = [];
-    try { nodes = root.querySelectorAll('*'); } catch (err) { return; }
-    nodes.forEach((el) => {
-      if (el.tagName === 'IFRAME') {
-        const r = el.getBoundingClientRect();
-        out.push('d' + depth + '|' + (el.src || 'no-src').slice(0, 44) + '|' + Math.round(r.x) + ',' + Math.round(r.y) + ',' + Math.round(r.width) + 'x' + Math.round(r.height));
-        try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (err) {}
-      }
-      if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
-    });
-  }
-  walk(document, 0);
-  return out.length ? out.join(' ; ') : 'no-iframe/frames=' + window.frames.length;
-})()
-"#;
-
-const REAL_PAGE_JS_STATE: &str = r#"
-(() => {
-  const el = document.querySelector('.cf-turnstile, #turnstile-container');
-  if (!el) return 'none';
-  const r = el.getBoundingClientRect();
-  const nested = [];
-  (function walk(root, d) {
-    let nodes = [];
-    try { nodes = root.querySelectorAll('*'); } catch (e) { return; }
-    nodes.forEach((node) => {
-      if (node.tagName === 'IFRAME') {
-        const rr = node.getBoundingClientRect();
-        nested.push('d' + d + '@' + Math.round(rr.x) + ',' + Math.round(rr.y) + ',' + Math.round(rr.width) + 'x' + Math.round(rr.height) + '|' + (node.src || '').slice(0, 36));
-      }
-      if (node.shadowRoot) walk(node.shadowRoot, d + 1);
-      if (node.tagName === 'IFRAME') { try { if (node.contentDocument) walk(node.contentDocument, d + 1); } catch (e) {} }
-    });
-  })(document, 0);
-  const frame = el.querySelector('iframe');
-  const fr = frame ? frame.getBoundingClientRect() : null;
-  const vv = window.visualViewport;
-  const offset = Math.round(window.screenX || 0) + ',' + Math.round(window.screenY || 0);
-  const vp = vv ? Math.round(vv.offsetLeft) + ',' + Math.round(vv.offsetTop) + ',' + Math.round(vv.width) + 'x' + Math.round(vv.height) : '-';
-  const win = Math.round(outerWidth) + 'x' + Math.round(outerHeight) + '@' + Math.round(screenLeft) + ',' + Math.round(screenTop);
-  const sc = Math.round(scrollX) + ',' + Math.round(scrollY);
-  return (el.getAttribute('data-captcha') || '-') + '|el=' + Math.round(r.x) + ',' + Math.round(r.y) + ',' + Math.round(r.width) + ',' + Math.round(r.height)
-    + '|iframe=' + (fr ? Math.round(fr.x) + ',' + Math.round(fr.y) + ',' + Math.round(fr.width) + ',' + Math.round(fr.height) : '-')
-    + '|screen=' + offset + '|vv=' + vp + '|win=' + win + '|scroll=' + sc
-    + '|vis=' + document.visibilityState + '|focus=' + document.hasFocus()
-    + '|nested=' + (nested.length ? nested.join(';') : 'none');
-})()
-"#;
-
-const REAL_PAGE_JS_TOKEN: &str = r#"
-(() => {
-  const input = document.querySelector('input[name="cf-turnstile-response"], input[name="ts-response"]');
-  if (input && input.value && input.value.length > 20) return input.value;
-  try {
-    if (window.turnstile && typeof window.turnstile.getResponse === 'function') {
-      const value = window.turnstile.getResponse();
-      if (value && value.length > 20) return value;
-    }
-  } catch (err) {}
-  return '';
-})()
-"#;
-
-// 落地页本身没有挂件时，有一种常见形态：页面是一个「选择页」，需要先提交一个表单
-// （POST 回本页路径）才会跳到真正带挂件的页面。
-// 这里**不认任何站点专属特征**，只用通用语义：提交「action 指回当前页面路径」的那个
-// 可见 POST 表单。跳去别的路径的表单（语言切换 /locale、搜索 /search 之类）天然被排除。
-// 命中零个或多个都不动手 —— 宁可报 no widget，也不乱点。
-const REAL_PAGE_JS_SUBMIT_FORM: &str = r#"
-(() => {
-  const norm = (u) => {
-    try { return new URL(u, location.href).pathname.replace(/\/+$/, ''); }
-    catch (e) { return ''; }
-  };
-  const herePath = location.pathname.replace(/\/+$/, '');
-  const forms = Array.prototype.slice.call(document.querySelectorAll('form')).filter((form) => {
-    const method = (form.getAttribute('method') || 'get').toLowerCase();
-    if (method !== 'post') return false;
-    const r = form.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return false;
-    const style = window.getComputedStyle(form);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    // action 必须指回当前页面路径（空 action 视为提交给本页）
-    const action = form.getAttribute('action');
-    if (action === null || action === '') return true;
-    return norm(action) === herePath;
-  });
-  if (forms.length !== 1) return 'skip|self-post-forms=' + forms.length;
-  const form = forms[0];
-  if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
-  return 'submitted|' + (form.getAttribute('action') || '');
-})()
-"#;
-
-
-/// 轮询 document.readyState 直到 interactive/complete。
-/// 不用 CDP 的 Page.domContentEventFired：那是一次性事件，被消费掉之后再等待只会白等到超时。
-fn real_page_wait_ready(cdp: &mut DevTools, deadline: Instant) -> bool {
-    const READY_PROBE: &str = "(() => document.readyState || 'loading')()";
-    while Instant::now() < deadline {
-        if let Ok(state) = real_page_eval(cdp, READY_PROBE, Duration::from_millis(1500)) {
-            if state.contains("interactive") || state.contains("complete") {
-                return true;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
-}
-
-fn real_page_eval(cdp: &mut DevTools, expression: &str, timeout: Duration) -> Result<String, String> {
+/// 在页面里求值并统一转成字符串（桩页面的诊断探针用）。空值 → 空串。
+fn eval_string(cdp: &mut DevTools, expression: &str, timeout: Duration) -> Result<String, String> {
     let value = evaluate_value_with_navigation_retry(cdp, expression, timeout)?;
     Ok(match &value {
         json::Value::String(text) => text.clone(),
@@ -1438,412 +1294,6 @@ fn real_page_eval(cdp: &mut DevTools, expression: &str, timeout: Duration) -> Re
         json::Value::Number(number) => number.to_string(),
         other => other.to_string(),
     })
-}
-
-/// 解析 "x,y,width"（viewport 坐标）
-fn real_page_xyp(value: &str) -> Option<(f64, f64, f64)> {
-    let mut parts = value.split(',');
-    let x = parts.next()?.trim().parse::<f64>().ok()?;
-    let y = parts.next()?.trim().parse::<f64>().ok()?;
-    let width = parts
-        .next()
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .unwrap_or(336.0);
-    Some((x, y, width))
-}
-
-/// TURNSTILE_PAGE_MODE=real：加载真实页面 + 真鼠标点击 + 不伪造 UA。
-/// 适用于交互型（managed）挂件 —— 桩页面点不到复选框的那种。
-fn solve_turnstile_real_page(
-    cdp: &mut DevTools,
-    request: &SolveJob,
-    timeout: Duration,
-    started_at: Instant,
-) -> Result<SolveOutcome, String> {
-    let deadline = started_at + timeout;
-    cdp.attempted_authentications.clear();
-
-    // 取证模式（`TURNSTILE_TRACE_DIR`）：把过盾过程中的客观证据落盘——
-    // 截图 / AX 快照 / 挑战平台的 console 与网络失败 / 点击命中测试。
-    // 不设环境变量时 `trace` 是 None，下面的钩子全是空转。
-    let trace = crate::trace::Trace::from_env();
-    if let Some(t) = trace.as_ref() {
-        t.note(format!(
-            "solve start headless={} url={} sitekey={} timeout={:?}",
-            cdp.headless,
-            request.url,
-            request.sitekey.join(","),
-            timeout
-        ));
-        // 挑战平台自己说的话（console / JS 异常 / 网络失败）只有在 Log+Runtime 开了才收得到。
-        let _ = cdp.call("Log.enable", "{}", Duration::from_secs(5));
-        let _ = cdp.call("Runtime.enable", "{}", Duration::from_secs(5));
-    }
-
-    let setup_started = Instant::now();
-    cdp.call("Page.enable", "{}", timeout)?;
-    cdp.call("Network.enable", "{}", timeout)?;
-    // headless 的痕迹修补不在这里做：UA / screen / pointer 都落在**启动参数**上
-    // （browser.rs::ensure_started，原因见那里的注释）。这里原来的「两段式 UA 修补」
-    // 走的是 CDP 的 Network.setUserAgentOverride，只改得到顶层页面，到不了跨域的
-    // 挑战 iframe（OOPIF）—— 而 Turnstile 的检测恰恰跑在那个 iframe 里。
-    let setup_ms = setup_started.elapsed().as_millis();
-
-    let navigation_started = Instant::now();
-    let navigate_params = format!("{{\"url\":{}}}", json::string(&request.url));
-    cdp.call("Page.navigate", &navigate_params, timeout)?;
-    // 不要用 Page.domContentEventFired 等待：CDP 事件是一次性的，若在等待开始前就已
-    // 触发并被消费，wait_for_event 会一路干等到超时。原来这里能白等满 25s，把默认
-    // 29s 预算一口气吃光 —— 这就是"Windows 偶尔过、Linux 一直不过"的真身：一个竞态，
-    // 不是指纹。改为轮询 document.readyState，天然幂等。
-    real_page_wait_ready(cdp, Instant::now() + Duration::from_secs(12));
-    std::thread::sleep(Duration::from_millis(1200));
-
-    // 新开的标签页可能被挤到窗口可视区外，Page.bringToFront 会把它变成活动页，
-    // 否则 Input.dispatchMouseEvent 的坐标对不上真实可点区域
-    if let Err(err) = cdp.call("Page.bringToFront", "{}", Duration::from_secs(5)) {
-        if std::env::var("DEBUG").is_ok() {
-            println!("[RealPage +{:>6}ms] bringToFront failed: {}", started_at.elapsed().as_millis(), err);
-        }
-    }
-    std::thread::sleep(Duration::from_millis(300));
-    let navigation_ms = navigation_started.elapsed().as_millis();
-
-    // 小窗口下有些站点会渲染成移动端布局，把挂件藏进折叠块里；桌面布局才把复选框
-    // 摆出来。这里放大可视区域（CDP 的 emulation 只改视口，不改 UA）。
-    let viewport_params = env::var("TURNSTILE_REAL_VIEWPORT")
-        .ok()
-        .and_then(|value| {
-            let mut parts = value.split('x');
-            let width = parts.next()?.trim().parse::<u32>().ok()?;
-            let height = parts.next()?.trim().parse::<u32>().ok()?;
-            Some((width, height))
-        })
-        .unwrap_or((1366, 900));
-    // screenWidth/screenHeight 必须一起给：只给 width/height 的话改的只是视口，
-    // `screen.width/height` 还是显示服务器/虚拟屏幕的真实值，两者会自相矛盾。
-    let viewport_params = format!(
-        "{{\"width\":{},\"height\":{},\"deviceScaleFactor\":1,\"mobile\":false,\"screenWidth\":{},\"screenHeight\":{},\"positionX\":20,\"positionY\":20}}",
-        viewport_params.0, viewport_params.1, viewport_params.0, viewport_params.1
-    );
-    let _ = cdp.call("Emulation.setDeviceMetricsOverride", &viewport_params, Duration::from_secs(5));
-
-    // 真页面模式下窗口会被 Chrome 缩放挪动（1050x1001 @23,5 的变化会污染坐标）。
-    // Browser.setWindowBounds 会在 WSLg / Xvfb 上把窗口随机挪走（实测 screen=
-    // 32,74 / 32,161 / 7,104 / 188,685 到处乱跳），每次挪动都触发 resize，
-    // 而 resize 会让 Turnstile 挂件重新初始化，把已累积的点击状态清零。
-    // 确需旧行为的可以设 TURNSTILE_REAL_SETBOUNDS=1。
-    let do_setbounds = std::env::var("TURNSTILE_REAL_SETBOUNDS")
-        .map(|value| value.trim() != "0")
-        .unwrap_or(true);
-    if do_setbounds {
-        let _ = cdp.call(
-            "Browser.setWindowBounds",
-            "{\"windowId\":1,\"bounds\":{\"width\":1380,\"height\":1000,\"windowState\":\"normal\"}}",
-            Duration::from_secs(3),
-        );
-    }
-
-    let mut widget = String::new();
-    let probe_until = Instant::now() + Duration::from_secs(8);
-    while widget.is_empty() && Instant::now() < probe_until && Instant::now() < deadline {
-        widget = real_page_eval(cdp, REAL_PAGE_JS_WIDGET, Duration::from_secs(5)).unwrap_or_default();
-        if widget.is_empty() {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    }
-
-    // 落地页还没有挂件：可能是「选择页」形态，需要先提交它自带的表单才会跳到挂件页。
-    // 通用启发式（见 REAL_PAGE_JS_SUBMIT_FORM）：只提交「恰好一个可见 POST 表单」的情况。
-    if widget.is_empty() {
-        let outcome = real_page_eval(cdp, REAL_PAGE_JS_SUBMIT_FORM, Duration::from_secs(5)).unwrap_or_default();
-        if std::env::var("DEBUG").is_ok() {
-            println!("[RealPage +{:>6}ms] submit-form -> {}", started_at.elapsed().as_millis(), outcome);
-        }
-        if outcome.starts_with("submitted") {
-            real_page_wait_ready(cdp, Instant::now() + Duration::from_secs(12));
-            std::thread::sleep(Duration::from_millis(600));
-            let after_submit_until = Instant::now() + Duration::from_secs(15);
-            while widget.is_empty() && Instant::now() < after_submit_until && Instant::now() < deadline {
-                widget = real_page_eval(cdp, REAL_PAGE_JS_WIDGET, Duration::from_secs(5)).unwrap_or_default();
-                if widget.is_empty() {
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-            }
-        }
-    }
-
-    if widget.is_empty() {
-        return Err(
-            "real-page mode: no Turnstile widget on page (link expired / sitekey mismatch)".to_string(),
-        );
-    }
-    if let Some(t) = trace.as_ref() {
-        t.note(format!(
-            "widget found at +{}ms: {}",
-            started_at.elapsed().as_millis(),
-            widget
-        ));
-        t.screenshot(cdp, "widget-found");
-        t.ax_snapshot(cdp, "widget-found");
-        t.events(cdp, Duration::from_millis(500), "after-nav");
-        // 可观测面快照：headless 与 headed 在同一台机器上的差异清单就从这里来
-        t.fingerprint(cdp, "widget-found");
-    }
-    if std::env::var("DEBUG").is_ok() {
-        let frames = real_page_eval(cdp, REAL_PAGE_JS_FRAMES, Duration::from_secs(5)).unwrap_or_default();
-        println!("[RealPage +{:>6}ms] frames(before clicks) {}", started_at.elapsed().as_millis(), frames);
-    }
-
-    let mut clicks: u32 = 0;
-    // 点击预算。有些落地页是 invisible Turnstile（全程 iframe=-），鼠标点击不但无效，
-    // 还可能命中页面上的广告链接：实测一下点把窗口高度从 1000 变成 913（顶部冒出
-    // infobar）、屏幕偏移 74→161、visibilityState 由 visible 变 hidden —— 自己被切到
-    // 后台，Turnstile 就永远只回 interactive。
-    // 想关掉点击（或调大预算）用 TURNSTILE_REAL_MAX_CLICKS 覆盖。
-    // 注意默认值必须是 8：写成 0 会让 `clicks >= max_clicks` 恒成立，
-    // 循环每轮直接 continue，一次点击都不会发生 —— 那是「永远卡到超时」的元凶。
-    let max_clicks = env::var("TURNSTILE_REAL_MAX_CLICKS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .unwrap_or(8);
-    while Instant::now() < deadline {
-        if crate::shutdown::is_requested() {
-            return Err("shutdown requested".to_string());
-        }
-
-        let token = real_page_eval(cdp, REAL_PAGE_JS_TOKEN, Duration::from_secs(5)).unwrap_or_default();
-        if token.len() > 20 {
-            let elapsed = started_at.elapsed();
-            let elapsed_ms = elapsed.as_millis();
-            if let Some(t) = trace.as_ref() {
-                t.note(format!(
-                    "token issued after {}ms ({} clicks) len={}",
-                    started_at.elapsed().as_millis(),
-                    clicks,
-                    token.len()
-                ));
-                t.screenshot(cdp, "success");
-            }
-            let timings = StageTimings {
-                browser_ms: 0,
-                device_ms: 0,
-                cdp_ms: 0,
-                setup_ms,
-                navigation_ms,
-            };
-            return Ok(SolveOutcome {
-                success: true,
-                token: Some(token),
-                tokens: None,
-                cf_clearance: None,
-                cookies: None,
-                user_agent: None,
-                ip: None,
-                elapsed: format!("{:.2}s", elapsed.as_secs_f64()),
-                elapsed_ms,
-                timings: Some(timings.to_json(0, elapsed_ms)),
-            });
-        }
-
-        let current = real_page_eval(cdp, REAL_PAGE_JS_WIDGET, Duration::from_secs(5)).unwrap_or_default();
-        if !current.is_empty() {
-            widget = current;
-        }
-
-        // ===== 被动优先窗口 =====
-        // 有些挂件（invisible / 非交互配置）提交后 CF 自己就签 token，根本不需要点击；
-        // 这种场景下点击是**有害**的：会把 CF 正在做的验算重置掉。
-        // 实测靶站 A/B 在 0 点击下 3-10s 就拿到 token，而 solver 连点 8 次反而拿不到。
-        // 所以先静等 TURNSTILE_REAL_PASSIVE_MS（默认 15s）只看 token，
-        // 过了窗口还没 token 才动鼠标（需要交互的站点走这条）。
-        let passive_ms = env::var("TURNSTILE_REAL_PASSIVE_MS")
-            .ok()
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(15_000);
-        if started_at.elapsed() < Duration::from_millis(passive_ms) {
-            if let Some(t) = trace.as_ref() {
-                t.sample_page_events(cdp, "passive");
-            }
-            std::thread::sleep(Duration::from_millis(400));
-            continue;
-        }
-
-        // 挂件还在初始化（loading）时点击毫无意义，甚至会打断它。先等它离开 loading。
-        let state_result = real_page_eval(cdp, REAL_PAGE_JS_STATE, Duration::from_millis(1500));
-        if std::env::var("DEBUG").is_ok() {
-            if let Err(err) = &state_result {
-                println!("[RealPage +{:>6}ms] state eval FAILED: {}", started_at.elapsed().as_millis(), err);
-            }
-        }
-        let _state = state_result.unwrap_or_default();
-        let caption = _state.split('|').next().unwrap_or("").trim().to_ascii_lowercase();
-        if caption == "loading" || caption.is_empty() {
-            if std::env::var("DEBUG").is_ok() && clicks == 0 && started_at.elapsed().as_millis() < 4000 {
-                println!("[RealPage +{:>6}ms] 状态为空，等待（state=\"{}\"）", started_at.elapsed().as_millis(), _state);
-            }
-            std::thread::sleep(Duration::from_millis(400));
-            continue;
-        }
-        if clicks >= max_clicks {
-            std::thread::sleep(Duration::from_millis(500));
-            continue;
-        }
-        if clicks < 3 && std::env::var("DEBUG").is_ok() {
-            let state = real_page_eval(cdp, REAL_PAGE_JS_STATE, Duration::from_secs(5)).unwrap_or_default();
-            println!("[RealPage +{:>6}ms] state={} widget=\"{}\"", started_at.elapsed().as_millis(), state, widget);
-        }
-        if let Some((x, y, width)) = real_page_xyp(&widget) {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.subsec_nanos())
-                .unwrap_or(0);
-            let jitter_x = ((nanos % 7) as f64) - 3.0;
-            let jitter_y = (((nanos / 7) % 5) as f64) - 2.0;
-            let offset = env::var("TURNSTILE_REAL_CLICK_OFFSET")
-                .ok()
-                .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(33.0);
-            let target_x = x + offset + jitter_x;
-            let target_y = y + offset + jitter_y;
-            if std::env::var("DEBUG").is_ok() {
-                println!(
-                    "[RealPage +{:>6}ms] click #{} widget=({:.0},{:.0} w{:.0}) input=({:.1},{:.1}) clicksDone={}",
-                    started_at.elapsed().as_millis(),
-                    clicks + 1,
-                    x,
-                    y,
-                    width,
-                    target_x,
-                    target_y,
-                    clicks
-                );
-            }
-            if let Some(t) = trace.as_ref() {
-                let label = format!("click{}", clicks + 1);
-                t.note(format!(
-                    "{} target=({:.1},{:.1}) widget=({:.0},{:.0} w{:.0}) statePre={}",
-                    label, target_x, target_y, x, y, width, _state
-                ));
-                // 点之前先证明「这个坐标下面到底是哪个元素」：命中 CF 的 iframe = 点对了；
-                // 命中别的元素 = 坐标/布局问题，和 CF 无关。
-                t.hit_test(cdp, target_x, target_y, &label);
-                t.screenshot(cdp, &format!("{}-before", label));
-            }
-            // 指针轨迹：默认走人类化轨迹（minimum-jerk 曲线 + 弓形偏移 + 亚像素抖动
-            // + overshoot 回修正 + hover 停顿），起点继承上一次落点。
-            // TURNSTILE_POINTER=simple 退回「一次直线跳变」的旧行为，方便 A/B。
-            let human_pointer = std::env::var("TURNSTILE_POINTER")
-                .map(|value| value.trim() != "simple")
-                .unwrap_or(true);
-            let backfill = format!(
-                "[RealPage] frames(before click {})",
-                clicks + 1
-            );
-            if clicks < 1 && std::env::var("DEBUG").is_ok() {
-                let frames = real_page_eval(cdp, REAL_PAGE_JS_FRAMES, Duration::from_secs(5)).unwrap_or_default();
-                println!("[RealPage +{:>6}ms] {} {}", started_at.elapsed().as_millis(), backfill, frames);
-            }
-            if let Some(t) = trace.as_ref() {
-                t.note(format!(
-                    "click{} pointer={}",
-                    clicks + 1,
-                    if human_pointer { "human" } else { "simple" }
-                ));
-            }
-            let pressed = if human_pointer {
-                cdp.click_human(target_x, target_y, Duration::from_secs(5))
-            } else {
-                // 旧行为：一次 mouseMoved 从挂件下方直线跳过来，再按下/松开
-                let approach = format!(
-                    "{{\"type\":\"mouseMoved\",\"modifiers\":0,\"buttons\":0,\"button\":\"none\",\"x\":{},\"y\":{}}}",
-                    x + width / 2.0,
-                    y + 70.0
-                );
-                let _ = cdp.call("Input.dispatchMouseEvent", &approach, Duration::from_secs(5));
-                cdp.click(target_x, target_y, Duration::from_secs(5))
-            };
-            if std::env::var("DEBUG").is_ok() {
-                if let Err(err) = &pressed {
-                    println!("[RealPage +{:>6}ms] click error: {}", started_at.elapsed().as_millis(), err);
-                }
-            }
-            if let Some(t) = trace.as_ref() {
-                let label = format!("click{}", clicks + 1);
-                match &pressed {
-                    Ok(()) => t.note(format!("{} dispatchMouseEvent ok (path/hover/press/release)", label)),
-                    Err(err) => t.note(format!("{} dispatchMouseEvent FAILED: {}", label, err)),
-                }
-            }
-            clicks += 1;
-
-            // 点完立刻回读坐标与状态：若页面把挂件移走了（或点击把页面顶偏），下一轮会用新坐标
-            std::thread::sleep(Duration::from_millis(250));
-            let probe = real_page_eval(cdp, REAL_PAGE_JS_STATE, Duration::from_secs(5)).unwrap_or_default();
-            if std::env::var("DEBUG").is_ok() {
-                println!("[RealPage +{:>6}ms] afterClick state={}", started_at.elapsed().as_millis(), probe);
-                if clicks <= 3 {
-                    let frames = real_page_eval(cdp, REAL_PAGE_JS_FRAMES, Duration::from_secs(5)).unwrap_or_default();
-                    println!("[RealPage +{:>6}ms] afterClick frames={}", started_at.elapsed().as_millis(), frames);
-                }
-            }
-            if let Some(t) = trace.as_ref() {
-                let label = format!("click{}", clicks);
-                t.note(format!("{} after {}ms state={}", label, 250, probe));
-                // 点完这一帧的 AX 树：复选框 checked 没变 → 点击没被挂件接受；
-                // 出现 "Verification failed" / "Error 300030" → 挂件收到了、CF 拒了。
-                t.ax_snapshot(cdp, &format!("{}-after", label));
-                t.screenshot(cdp, &format!("{}-after", label));
-                t.sample_page_events(cdp, &format!("{}-after", label));
-                t.events(cdp, Duration::from_millis(700), &format!("{}-after", label));
-            }
-        }
-        // 点完就等：Turnstile 的判定是异步的，几百毫秒连发只会把挂件反复重置。
-        // 这里给一次点击最多 8s 的判定窗口。
-        //
-        // 最关键的一步：点击可能命中 target=_blank 的链接（用户手势触发的新标签拦不住），
-        // 新标签抢走前台 → 本页 document.visibilityState 变 hidden →
-        // Turnstile 暂停验算，状态就永远停在 interactive。所以点完必须把本页抢回前台，
-        // 并在等待期间持续纠正（日志实证：vis=hidden 与 vis=visible 交替出现）。
-        let _ = cdp.call("Page.bringToFront", "{}", Duration::from_secs(3));
-        let mut last_refront = Instant::now();
-        // 判定窗按点击前的状态分流：只有真正 interactive 的那一下值得等满 8 秒让 CF
-        // 算完；挂件还没起来（unsolved / loading）时 8 秒纯属白等 —— 冷启动那次就是
-        // 4 次点击各烧 8 秒，51 秒后才等到 interactive，点击预算已经被耗光。
-        let settle_secs = if caption == "interactive" { 8 } else { 2 };
-        let settle_until = std::cmp::min(Instant::now() + Duration::from_secs(settle_secs), deadline);
-        while Instant::now() < settle_until {
-            std::thread::sleep(Duration::from_millis(900));
-            if let Ok(tok) = real_page_eval(cdp, REAL_PAGE_JS_TOKEN, Duration::from_millis(1200)) {
-                if tok.len() > 20 {
-                    break;
-                }
-            }
-            if last_refront.elapsed() >= Duration::from_secs(2) {
-                let _ = cdp.call("Page.bringToFront", "{}", Duration::from_secs(3));
-                last_refront = Instant::now();
-            }
-        }
-    }
-
-    if let Some(t) = trace.as_ref() {
-        let final_state =
-            real_page_eval(cdp, REAL_PAGE_JS_STATE, Duration::from_secs(5)).unwrap_or_default();
-        t.note(format!(
-            "timeout after {} clicks state={}",
-            clicks, final_state
-        ));
-        t.ax_snapshot(cdp, "final");
-        t.screenshot(cdp, "final");
-        t.sample_page_events(cdp, "final");
-        t.fingerprint(cdp, "final");
-        t.events(cdp, Duration::from_millis(1200), "final");
-    }
-
-    Err(format!(
-        "real-page mode: token not issued before timeout ({} clicks)",
-        clicks
-    ))
 }
 
 fn should_enable_dom(request: &SolveJob, timeout: Duration) -> bool {
@@ -1962,7 +1412,7 @@ fn click_turnstile_like_puppeteer(cdp: &mut DevTools, timeout: Duration) -> bool
     clicked
 }
 
-// IUAM 真页面里的挂件是 Turnstile v0 的 **inline + 闭合 shadow DOM** 形态：
+// IUAM 挑战页里的挂件是 Turnstile v0 的 **inline + 闭合 shadow DOM** 形态：
 // DOM 里既没有 <iframe> 也没有 .cf-turnstile，document.querySelectorAll 根本看不到
 // 勾选框（实测 iframes=0 但 widget 明明渲染在屏幕上）。此时按 iframe 找目标永远
 // 失败，只能退回到「拿挂件容器的 bounding rect，按坐标点」。
@@ -2128,7 +1578,7 @@ fn turnstile_auto_click_enabled() -> bool {
     //     抓屏证据：挂件渲染正常、桌面尺寸，只是停在未勾选。
     // 所以「默认 0 点击」只在开发者自己的机器上成立，部署到容器就会挂。
     // 现在的策略：先静等 TURNSTILE_CLICK_DELAY_MS（默认 4000ms）让 CF 自己签，
-    // 等不到再按 800ms 间隔点，最多 20 次。自动通过的站点一个点击都不会发。
+    // 等不到再按 1500ms 间隔（IUAM_CLICK_INTERVAL_MS）点，最多 20 次。自动通过的站点一个点击都不会发。
     env_bool("TURNSTILE_AUTO_CLICK", true)
 }
 
@@ -2167,8 +1617,9 @@ fn iuam_event_poll_ms() -> u64 {
 }
 
 fn iuam_click_interval_ms() -> u64 {
-    // IUAM 默认 1500ms（比 Turnstile 桩模式的 800ms 更缓）。点太勤会把刚起来的
-    // 挑战重新打断，实测容器里 800ms 连点 6 次反而更差。
+    // 默认 1500ms。这个值现在只管打桩的循环点击（原来的 TURNSTILE_CLICK_INTERVAL_MS
+    // 已并入这里）；IUAM 自己的点击节奏是写死的，不走这里。点太勤会把刚起来的挑战
+    // 重新打断，实测容器里 800ms 连点 6 次反而更差。
     env::var("IUAM_CLICK_INTERVAL_MS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
@@ -2177,7 +1628,7 @@ fn iuam_click_interval_ms() -> u64 {
 }
 
 fn iuam_stub_api_js_enabled() -> bool {
-    // 默认关：IUAM 真页面的 api.js 一律走网络。打开 = 回到旧行为
+    // 默认关：IUAM 的 api.js 一律走网络。打开 = 回到旧行为
     // （用启动时抓的固定 sitekey 那份顶掉，实测会让挂件永远停在挑战页）。
     env_bool("IUAM_STUB_API_JS", false)
 }
@@ -3013,7 +2464,7 @@ pub fn handle_paused_request(
             cdp.send_cdp_event("Fetch.failRequest", &params)?;
         }
     } else if state.mode == "iuam" {
-        // 真页面的 api.js **必须让它走网络**。
+        // IUAM 挑战页的 api.js **必须让它走网络**。
         //
         // 缓存的那份是启动时按固定 sitekey 哈希（g/825e783f7fae）抓的，只适合
         // 给桩页面用；目标站 managed challenge 的 api.js 在它自己的 g/<hash> 下，

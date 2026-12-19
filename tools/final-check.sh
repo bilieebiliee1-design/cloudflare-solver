@@ -2,8 +2,6 @@
 set -u
 A_URL="https://ts-test-a.850183221.workers.dev/"
 A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
-B_URL="https://ts-test-b.850183221.workers.dev/"
-B_KEY="0x4AAAAAAGg8t0iSYSdezuny"
 PORT=474
 stop() { pkill -9 -f 'release/turnstile-solve[r]' 2>/dev/null; pkill -9 -f 'chrome-linu[x]64' 2>/dev/null; sleep 3; }
 start() { local log="/root/fin-$1.log"; shift; stop; cd /opt/cloudflare-solver || exit 1
@@ -28,8 +26,4 @@ echo "=== 桩模式（默认 no=fp,ua,headers）+ 桌面 profile ==="
 start stub TURNSTILE_DEVICE_PROFILE=desktop TURNSTILE_MINIMAL_FLAGS=1 TURNSTILE_AUTO_CLICK=0 || exit 1
 for i in 1 2 3; do hit "A" "$A_URL" "$A_KEY" "" "$A_URL"; done
 
-echo "=== 真页面模式（移动指纹，不强制桌面）==="
-start real TURNSTILE_PAGE_MODE=real TURNSTILE_MINIMAL_FLAGS=1 || exit 1
-for i in 1 2 3; do hit "A" "$A_URL" "$A_KEY" "" "$A_URL"; done
-for i in 1 2; do hit "B" "$B_URL" "$B_KEY" "" "$B_URL"; done
 stop

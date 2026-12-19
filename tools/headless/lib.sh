@@ -3,7 +3,7 @@
 #   source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 #
 # 约定：
-#   * 浏览器默认用 Chrome for Testing（可用 CHROME_BIN 覆盖），与 docs §21–23 的实验同一个二进制；
+#   * 浏览器默认用 Chrome for Testing（可用 CHROME_BIN 覆盖），与 docs §20 的实验同一个二进制；
 #   * headed 对照组用 Xvfb :99（与生产镜像一致，也不往桌面上弹窗）；
 #   * 每个 solver 一个独立端口、一份日志、一个 pid 文件，都在 .tmp/headless/ 下（已 gitignore）。
 #   * Chrome 的 profile 目录名带 solver 的 pid（tsolver-<pid>-<port>），按它就能把
@@ -17,7 +17,7 @@ OUT=$ROOT/.tmp/headless
 LOGS=$OUT/logs
 mkdir -p "$LOGS"
 
-# 靶站（tools/test-sites，见 docs/architecture.md §15）。用 workers.dev 子域：
+# 靶站（tools/test-sites，见 docs/architecture.md §14）。用 workers.dev 子域：
 # 自定义域上挂了 WAF 规则，落地页会先出整页挑战，里面没有 Turnstile 挂件。
 URL_A=https://ts-test-a.850183221.workers.dev/
 KEY_A=0x4AAAAAAGg8trPhRqBSgTLj      # non-interactive
@@ -131,7 +131,13 @@ tree_mem() {
 cleanup_all() {
   local f
   for f in "$OUT"/*.pid; do [ -e "$f" ] && stop "$(basename "$f" .pid)"; done
-  pgrep -af "release/turnstile-solve[r]" | awk '{print $1}' | xargs -r kill -9
+  # 只杀可执行文件确实是 solver 的进程。按命令行模糊匹配会误伤「命令里提到这个路径」的
+  # 别的进程（比如包着脚本的那层 bash -c、tail -f 日志的终端），实测把发起测试的 shell 一起杀了。
+  local p exe
+  for p in $(pgrep -f "turnstile-solve[r]"); do
+    exe=$(readlink "/proc/$p/exe" 2>/dev/null) || continue
+    case "$exe" in */turnstile-solver|*/turnstile-solver\ \(deleted\)) kill -9 "$p" ;; esac
+  done
   sleep 0.3
   pgrep -af -- "--user-data-dir=/tmp/tsolver-[0-9]+-[0-9]+" | awk '{print $1}' | xargs -r kill -9
   rm -rf /tmp/tsolver-* 2>/dev/null

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// headed / headless 可观测面差分探针（docs/turnstile-investigation.md §23 的加强版）。
+// headed / headless 可观测面差分探针（docs/turnstile-investigation.md §20 的加强版）。
 //
 // 在同一个本地页面上分别用 headed（Xvfb）和 headless 跑一遍，采：
 //   1. 页面**静态可读**的一切：身份、窗口/屏幕几何、BarInfo、滚动条占位、UA-CH、
 //      WebGL/Canvas、字体、权限、编解码能力、WebGPU、音频……
 //   2. **行为层**：rAF 节律、定时器、IntersectionObserver v2、Wake Lock、事件耗时
-//   3. **输入事件时间线**（§23.6 第 1 项）：CDP 派发一段拟人轨迹 + 点击，记录页面
+//   3. **输入事件时间线**（排查文档 §20.3 列出的第 1 个下一步）：CDP 派发一段拟人轨迹 + 点击，记录页面
 //      实际收到的每个 pointer/mouse 事件的时间戳、坐标、合并数
 //   4. 一个**跨域 iframe** 里同样的东西 —— Turnstile 的挑战代码就跑在这种 iframe 里，
 //      它看到的世界才是真正算数的那一份
@@ -17,8 +17,9 @@
 //   node tools/headless/fp-diff.mjs --mode headless --tells --no-hide-scrollbars --out ...
 //   node tools/headless/fp-diff.mjs --compare .tmp/headless/fp-headed.json .tmp/headless/fp-headless.json
 //
-// 单变量开关：--tells（blink-settings）/--ua-patch（solver 真页面模式的两段式 UA 修补 +
-// setDeviceMetricsOverride）/--no-hide-scrollbars/--no-mute-audio/--extra=<flag>。
+// 单变量开关：--tells（blink-settings）/--ua-patch（只改页面会话的 UA：
+// Network.setUserAgentOverride + setDeviceMetricsOverride，对照「不改启动参数」够不够）/
+// --no-hide-scrollbars/--no-mute-audio/--extra=<flag>。
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -520,7 +521,7 @@ const PROBE_AFTER_INPUT_JS = String.raw`
 })()
 `;
 
-// 与 solver.rs REAL_PAGE_JS_UA_METADATA 一致
+// 读出页面自己的 UA-CH 高熵值，作为 setUserAgentOverride 的 userAgentMetadata（--ua-patch 用）
 const UA_METADATA_JS = String.raw`
 (async () => {
   const u = navigator.userAgentData;
@@ -673,7 +674,8 @@ async function run() {
     const targets = [['top', ctx.top], ['frame', ctx.frame]];
     report.frameTree = (await chrome.send('Page.getFrameTree', {}, page.sessionId)).frameTree.childFrames?.map((f) => f.frame.url).join(' ');
 
-    // --ua-patch：复刻 solver 真页面模式的两段式修补（solver.rs:1536-1599）
+    // --ua-patch：页面会话级的 UA 覆盖。它到不了跨域 OOPIF 里的 iframe，
+    // 所以单靠它不够；solver 的正式修法是启动参数 --user-agent（docs/turnstile-investigation.md §22.3）
     if (opt.uaPatch) {
       const ua = await chrome.evaluate(ctx.top.sessionId, 'navigator.userAgent', ctx.top.id);
       const meta = await chrome.evaluate(ctx.top.sessionId, UA_METADATA_JS, ctx.top.id);

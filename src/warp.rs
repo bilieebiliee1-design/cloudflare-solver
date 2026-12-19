@@ -344,6 +344,9 @@ fn spawn_proxy(bin: &str, config_path: &Path, port: u16) -> Result<Child, String
         "127.0.0.1",
         "-p",
         &port.to_string(),
+        // 连 MASQUE 端点用的 UDP 端口（见 connect_port）
+        "-P",
+        &connect_port().to_string(),
     ]);
     // 只连 IPv6 出口的 MASQUE 端点（默认走 IPv4）：双栈漂移时用来钉死线路。
     if env_flag("WARP_IPV6") {
@@ -355,6 +358,21 @@ fn spawn_proxy(bin: &str, config_path: &Path, port: u16) -> Result<Child, String
         .stderr(Stdio::inherit())
         .spawn()
         .map_err(|err| format!("failed to spawn usque: {}", err))
+}
+
+/// 连 Cloudflare MASQUE 端点用的 UDP 端口：`WARP_CONNECT_PORT`，默认 443（usque 的默认值）。
+///
+/// 有的网络只放行个别 UDP 端口。实测一例：UDP/443 和 2408 握手都超时
+/// （usque 日志 `timeout: no recent network activity`，启动自检表现为本地端口起来了却取不到出口 IP），
+/// 换成 4500 立刻就通。
+fn connect_port() -> u16 {
+    env_non_empty("WARP_CONNECT_PORT")
+        .and_then(|value| parse_connect_port(&value))
+        .unwrap_or(443)
+}
+
+fn parse_connect_port(raw: &str) -> Option<u16> {
+    raw.trim().parse::<u16>().ok().filter(|port| *port > 0)
 }
 
 /// 等本地代理端口可连；子进程提前退出就立即报错（带上退出码）。
@@ -479,5 +497,14 @@ mod tests {
     fn tail_keeps_last_chars() {
         assert_eq!(tail("abc", 10), "abc");
         assert_eq!(tail("abcdef", 3), "def");
+    }
+
+    #[test]
+    fn connect_port_accepts_only_nonzero_u16() {
+        assert_eq!(parse_connect_port("4500"), Some(4500));
+        assert_eq!(parse_connect_port(" 2408 "), Some(2408));
+        assert_eq!(parse_connect_port("0"), None);
+        assert_eq!(parse_connect_port("70000"), None);
+        assert_eq!(parse_connect_port("https"), None);
     }
 }

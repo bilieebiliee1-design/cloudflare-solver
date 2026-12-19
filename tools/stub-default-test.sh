@@ -1,5 +1,5 @@
 #!/bin/bash
-# 用新的默认值（桩模式 no=fp,ua,headers）测靶站 A/B，并做真页面模式回归
+# 用新的默认值（桩模式 no=fp,ua,headers）测靶站 A/B
 set -u
 A_URL="https://ts-test-a.850183221.workers.dev/"
 A_KEY="0x4AAAAAAGg8trPhRqBSgTLj"
@@ -33,7 +33,4 @@ hit "A" "$A_URL" "$A_KEY" "" "$A_URL"
 hit "B(+action+cdata)" "$B_URL" "$B_KEY" ',"action":"test-login","cdata":"trace-v1"' "$B_URL"
 hit "B(+action+cdata)" "$B_URL" "$B_KEY" ',"action":"test-login","cdata":"trace-v1"' "$B_URL"
 
-echo "===== 真页面模式回归 ====="
-start real TURNSTILE_PAGE_MODE=real || exit 1
-hit "A(real)" "$A_URL" "$A_KEY" "" "$A_URL"
 stop

@@ -36,7 +36,7 @@ GET 用查询参数，POST 用 JSON body 里的同名字段。
 | action | 否 | 页面设置的 action |
 | cdata | 否 | 页面设置的 cData |
 | proxy | 否 | 代理串，如 `http://user:pass@host:port`、`https://host:port`（HTTPS/TLS 代理，桥内做 TLS 握手）、`socks5://host:port`。**不传时**：服务端配置了 `DEFAULT_PROXY` 就用它；启用了 `WARP`（部署模板默认开）则走 WARP 出口；都没有才直连。**传了**则用客户端指定的，忽略默认出口 |
-| timeout | 否 | 单次求解总预算，10–180 秒（越界自动 clamp）。**不传时**用服务端默认（`timeOut` 环境变量，桩模式 29s / 真页面 90s）；**传了**则覆盖本次预算 |
+| timeout | 否 | 单次求解总预算，10–180 秒（越界自动 clamp）。**不传时**用服务端默认（`timeOut` 环境变量，默认 29s）；**传了**则覆盖本次预算 |
 
 ---
 
@@ -90,12 +90,13 @@ curl "http://localhost:3000/cf_clearance?url=https://example.com&proxy=http://us
 > 带**同一个 User-Agent**，否则仍会 403。不传 proxy 时 Cookie 绑定在打码节点自身的出口上，
 > 你的机器无法使用。
 >
-> **只有「真的过了」才会返回 success。** 服务端拿到 `cf_clearance` 后会继续观察页面：
-> 仍在挑战页（`Just a moment...`、`challenge-form`、Turnstile 挂件）就继续点/刷新，
-> 直到页面真落到目标站才把**通过之后重新签发的那份 cookie** 返回。
-> 超时仍没过则返回 `ERROR_CAPTCHA_UNSOLVABLE`（`errorDescription` 会是
-> `IUAM clearance obtained but challenge never cleared`）。
-> 行为开关：`IUAM_VERIFY`（默认 1，置 0 = 拿到 cookie 就返回，可能交出无效 clearance）。
+> **只有页面真的进了站才会返回 success。** CF 在挑战未完成时也会先下发一个中间态的 `cf_clearance`，
+> 所以服务端不看「有没有 cookie」，而是看页面标题：标题还像挑战页（`Just a moment...`、
+> `Verify you are human` 等）就继续点挂件、必要时刷新，直到标题变成目标站的，才把当时的 cookie 返回。
+> 超时仍没过则返回 `ERROR_CAPTCHA_UNSOLVABLE`（`errorDescription`：期间见到过 clearance 时是
+> `IUAM clearance obtained but challenge never cleared`，否则是 `IUAM timed out waiting for cf_clearance`）。
+> 有的站点（实测 pixiv）页面进了站却不发 `cf_clearance`，这时连续两轮确认已进站后同样返回 success，
+> 只是 `solution.cookies` 里没有 `cf_clearance`。
 
 ## GET/POST /result?id=taskId
 

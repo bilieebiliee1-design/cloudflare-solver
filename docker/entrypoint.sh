@@ -1,10 +1,9 @@
 #!/bin/sh
 # 容器入口：按 HEADLESS 决定要不要自己起一个虚拟 X server。
 #
-# 背景（tools/test-sites/RESULTS-matrix.md）：裸 headless 会让 Turnstile 从「静默签
-# token」变成「要求交互」，实测 headless 0/15、headed 15/15。所以程序默认是有头；
-# 容器里没有显示器，就在这里用 Xvfb 补一个。
-# （HEADLESS=1 时程序会在启动参数上修补 headless 特征，见排查文档 §26；默认仍是有头。）
+# 背景（docs/turnstile-investigation.md §22）：不修补的裸 headless 会被 Turnstile 识别
+# （实测 0/10，headed 46/46），所以程序默认是有头；容器里没有显示器，就在这里用 Xvfb 补一个。
+# （HEADLESS=1 时程序会在启动参数上修补 headless 特征，修补后与有头等价；默认仍是有头。）
 set -eu
 
 norm() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
@@ -23,7 +22,7 @@ else
   else
     : "${XVFB_DISPLAY:=:99}"
     : "${XVFB_SCREEN:=1920x1080x24}"
-    # 屏幕必须不小于 TURNSTILE_REAL_WINDOW，否则窗口会被反复改尺寸，
+    # 屏幕必须不小于 TURNSTILE_WINDOW，否则窗口会被反复改尺寸，
     # 每次 resize 都会重置 Turnstile 挂件。
     # 容器重启后 /tmp 里的 X lock 与 socket 会残留，Xvfb 直接报
     #   Fatal server error: Server is already active for display 99

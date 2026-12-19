@@ -26,7 +26,7 @@ hit() { local S E R T V="-"; S=$(date +%s%3N)
   printf "%-26s %6sms tok=%-4s %s\n" "$1" "$((E-S))" "$([ -n "$T" ] && echo yes || echo no)" "$V"; }
 
 echo "===== desktop + MINIMAL_FLAGS + AUTO_CLICK=0 ====="
-start noclick TURNSTILE_DEVICE_PROFILE=desktop TURNSTILE_MINIMAL_FLAGS=1 TURNSTILE_AUTO_CLICK=0 TURNSTILE_NO_FP=1 || exit 1
+start noclick TURNSTILE_DEVICE_PROFILE=desktop TURNSTILE_MINIMAL_FLAGS=1 TURNSTILE_AUTO_CLICK=0 || exit 1
 hit "A" "$A_URL" "$A_KEY" "" "$A_URL"
 hit "A" "$A_URL" "$A_KEY" "" "$A_URL"
 hit "B(+action+cdata)" "$B_URL" "$B_KEY" ',"action":"test-login","cdata":"trace-v1"' "$B_URL"

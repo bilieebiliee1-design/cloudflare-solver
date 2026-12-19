@@ -9,7 +9,7 @@
 | `site-a` | 无 action / 无 cData，服务端不校验 | 打桩对**真 key** 能不能出 token（排除 action/cData 干扰） |
 | `site-b` | 带 `action=test-login` + `cData=trace-v1`，服务端**强校验** | action / cData 到底影响哪一步（签发 or 校验） |
 
-## 三个路由
+## 路由
 
 | 路由 | 作用 |
 | --- | --- |
@@ -127,7 +127,7 @@ curl -sI https://ts-a.kyuhou.org/ | head -8
 | `WIDGET_LANGUAGE` | vars | `en` | 挂件语言 |
 | `WIDGET_ACTION` | vars | 空 | 传给 `render()` 的 `action` |
 | `WIDGET_CDATA` | vars | 空 | 传给 `render()` 的 `cData` |
-| `ENFORCE_ACTION` | vars | `0` | `1` = serviceverify 的 `action` 必须等于 `WIDGET_ACTION` |
+| `ENFORCE_ACTION` | vars | `0` | `1` = siteverify 的 `action` 必须等于 `WIDGET_ACTION` |
 | `ENFORCE_CDATA` | vars | `0` | `1` = siteverify 的 `cdata` 必须等于 `WIDGET_CDATA` |
 
 ## 配套的观测点
@@ -142,7 +142,7 @@ JSON.stringify(window.__tsEvents)
 
 ## 建议的实验矩阵
 
-固定 `url` 为本站首页，把下面每个格子都跑一遍（打桩探针 + 真页面探针各一组）：
+固定 `url` 为本站首页，把下面每个格子都跑一遍（打桩探针）：
 
 | 站 | headless | headed | 观察点 |
 | --- | --- | --- | --- |
@@ -154,11 +154,13 @@ JSON.stringify(window.__tsEvents)
 - **A 出 token、B 也出 token 但 `cdataMatch=false`** → 打桩能签 token，但 action/cData 必须填对才被站点接受。
 - **A 出 token、B 完全不出 token** → 卡点在 CF 签发阶段，而且**与 action/cData 有关**（B 多传了参数就挂了）。
 - **A、B 都不出 token** → 卡点在 CF 风控，与 action/cData 无关；此时去查出口 IP / 浏览器指纹。
-- **headless 和 headed 结果一致** → 说明之前「headless 是元凶」是误判。
+- **headless 和 headed 结果不一致** → 先确认 headless 那一格是不是关掉了修补（`TURNSTILE_HEADLESS_TELLS=0` 只用于对照）；默认修补下两者应当一致（`docs/turnstile-investigation.md` §22）。
 
 ## 注意
 
-- 这两个站是**自建靶场**，可以反复打，不会像打真站那样把自己的出口 IP 打脏 —— 这正是不直接用 `cuttty` 做对照的原因。
+- 这两个站是**自建靶场**：sitekey 是自己的，可以放开做实验，不用拿别人的站（cuttly）当对照 ——
+  这正是不直接用 cuttly 的原因。但它们的 sitekey 同样是真 sitekey，短时间打多了同样会被 CF 衰减
+  （2026-12-19 实测，排查文档 §7.2）；评估代码前先用官方 dummy key（`1x00000000000000000000AA`）打一次对照。
 - `/api/config` 永远不返回 secret；如需排查 secret 是否配对，看 `/verify` 的 `siteverify.error-codes`（`invalid-input-secret` 就是配错了）。
 - `wrangler tail` 能看到每次 `/verify` 的 `accepted / tokenLen / action / cdata / hostname`，建议开着跑矩阵。
 
@@ -199,6 +201,6 @@ B 站证明 action / cData 会原样回传到 siteverify 并可与期望值比�
 node tools/test-sites/check.mjs https://ts-a.kyuhou.org
 node tools/test-sites/check.mjs https://ts-b.kyuhou.org
 
-# 端到端：真浏览器拿 token + 调 /verify（WSL，headed）
-bash tools/events-run.sh
+# 端到端：solver 出 token → 靶站 /verify（先起好 solver）
+node tools/test-sites/e2e.mjs https://ts-test-a.kyuhou.org http://127.0.0.1:3000 $API_KEY
 ```

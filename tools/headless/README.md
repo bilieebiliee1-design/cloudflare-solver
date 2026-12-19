@@ -1,7 +1,7 @@
 # tools/headless/ — headless 探索工具
 
 回答一个问题：**headless 为什么过不了 Turnstile，修补之后能不能和 headed 等价。**
-结论与数据在 `docs/turnstile-investigation.md` §26；这里是当时的工具，留着方便复核和
+结论与数据在 `docs/turnstile-investigation.md` §22；这里是当时的工具，留着方便复核和
 以后 Chrome / Turnstile 行为变了时重跑。
 
 WSL / Linux 里跑，全部零依赖（Node ≥ 18 自带 `fetch`；CDP 走 pipe，不需要 WebSocket）。
@@ -25,7 +25,7 @@ node            tools/headless/fp-diff.mjs --mode headless --out .tmp/headless/f
 node            tools/headless/fp-diff.mjs --compare .tmp/headless/fp-headed.json .tmp/headless/fp-headless.json
 
 #    单变量开关：--tells / --ua-patch（旧的两段式 CDP 修补）/ --no-hide-scrollbars / --no-mute-audio / --extra=<flag>
-#    用它可以直接复现 §26 的关键对照 —— CDP 修补后 iframe 里还是 HeadlessChrome：
+#    用它可以直接复现 §22.3 的关键对照 —— CDP 修补后 iframe 里还是 HeadlessChrome：
 node tools/headless/fp-diff.mjs --mode headless --tells --ua-patch --no-hide-scrollbars --out .tmp/headless/fp-cdp.json
 #    而把同样的修补放到启动参数上，iframe 里也干净了（UA 取 headed 那份报告里的真实 UA）：
 UA=$(node -p 'JSON.parse(require("fs").readFileSync(".tmp/headless/fp-headed.json","utf8")).probe.top.ua')
@@ -48,10 +48,17 @@ bash tools/headless/mem-compare.sh
 
 ## 注意
 
-- **规模要克制**：同一出口 IP 短时间内做 40+ 次挑战，CF 会整体降级（排查文档 §24.2），
-  表现是连 headed 也开始失败。一次矩阵别超过 ~30 个任务，矩阵之间歇几分钟。
+- **规模要克制**：短时间内打几十上百次挑战之后会整体衰减（排查文档 §7.2），表现是连 headed
+  也开始失败，而且不一定换出口就能恢复（2026-12-19 那次是跟着浏览器环境走的）。一次矩阵别超过
+  24 个任务，矩阵之间歇几分钟。真 sitekey 开始连片失败时，先用官方 dummy key
+  （`1x00000000000000000000AA`）打一次对照：dummy 过、真 key 不过，就不是代码问题。
 - **Xvfb 的坑**：WSLg 可能把 `/tmp/.X11-unix` 以只读方式挂进来，Xvfb 建不了 socket 文件，
   `lib.sh` 的就绪判断同时认抽象 socket（`@/tmp/.X11-unix/X99`）。
 - 差分探针里的 iframe 用 `127.0.0.1` 顶层 + `localhost` 子框凑成跨域。即使启动参数里
   `--disable-features` 带了 `site-per-process`，它仍然是 OOPIF（独立进程）—— 这正是
   Turnstile 挑战 iframe 的形态，也是 CDP 仿真到不了那里的原因。
+- **在 WSL 里用项目自带的 WARP 出口**：usque 不在 PATH 里，从 Dockerfile 里钉的那个 release
+  （`USQUE_VERSION`）下载解出来，带 `WARP=1 USQUE_BIN=<路径>/usque WARP_CONFIG=<可写路径>` 起
+  solver 即可。有的网络对 Cloudflare 的 MASQUE 端点只放行个别 UDP 端口（这台机器上实测
+  UDP/443、2408 握手超时，4500 能通），要带 `WARP_CONNECT_PORT=4500`；被拦时的表现是
+  本地代理端口起来了，但启动自检一直取不到出口 IP。

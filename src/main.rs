@@ -5,7 +5,6 @@ mod server;
 mod tasks;
 mod proxy;
 mod warp;
-mod trace;
 mod ws;
 mod tui;
 
@@ -15,17 +14,6 @@ use std::thread;
 use std::time::Duration;
 
 const TURNSTILE_UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-
-/// 总预算。打桩模式很快（命中即返回），但真页面模式要走完
-/// 导航 → 提交表单 → 等挂件 → 多轮点击 → 等 CF 判定，实测一次干净通过需要 15~25s，
-/// 29s 只剩 4s 余量，任一环节碰上网络抖动就直接超时。
-/// TURNSTILE_PAGE_MODE=real 时把默认值放宽到 90s；显式设置 timeOut 仍然覆盖它。
-fn default_timeout_ms() -> usize {
-    let real = std::env::var("TURNSTILE_PAGE_MODE")
-        .map(|value| value.eq_ignore_ascii_case("real"))
-        .unwrap_or(false);
-    if real { 90_000 } else { 29_000 }
-}
 
 fn main() {
     let port = env_usize("PORT", 3000) as u16;
@@ -42,7 +30,9 @@ fn main() {
     // TABS = **每个浏览器进程**的最大同时求解任务数，默认 4；
     // 总并发上限 = MAX_BROWSERS * TABS（= /health 的 capacity）。
     let tabs = env_usize("TABS", 4).clamp(1, 50);
-    let timeout = Duration::from_millis(env_usize("timeOut", default_timeout_ms()) as u64);
+    // 默认预算 29s（毫秒）：打桩很快（命中即返回），整页挑战通常也在这个预算内
+    // （README 压测里 cf_clearance 的 p95 是 18.3s）。显式设置 timeOut 可以覆盖。
+    let timeout = Duration::from_millis(env_usize("timeOut", 29_000) as u64);
     let headless = should_run_headless();
     // 默认代理：DEFAULT_PROXY 非空时，无自带代理的请求走它（默认浏览器）
     let mut default_proxy = resolve_default_proxy();
@@ -155,15 +145,14 @@ fn env_bool(name: &str, default_value: bool) -> bool {
 fn should_run_headless() -> bool {
     // 默认 **有头**。
     //
-    // 实测（tools/test-sites/RESULTS-matrix.md）：同一批 sitekey、同一条出口 IP、
-    // 轮转交错执行，headless 合计 0/15 拿到 token，headed 合计 15/15。
-    // headless 下挂件会直接走到 render,error / render,before-interactive，
-    // CF 不签 token —— 也就是说无头本身就是一个强自动化信号。
+    // 实测（docs/turnstile-investigation.md §4.1、§22）：同一批 sitekey、同一条出口 IP、
+    // 轮转交错执行，不修补的 headless 合计 0/9 拿到 token，headed 合计 9/9。
+    // 根因是 UA 里的 HeadlessChrome —— 无头本身就是一个强自动化信号。
     //
     // 容器里没有显示器：镜像的 entrypoint 会在 HEADLESS=0 时自动起 Xvfb。
     // 显式设 HEADLESS=1 时，browser.rs 会在**启动参数**上修补 headless 的可检测特征
     // （UA 里的 HeadlessChrome 等），修补后实测与有头等价 —— 见
-    // docs/turnstile-investigation.md §26。
+    // docs/turnstile-investigation.md §22。
     match env::var("headless").ok().or_else(|| env::var("HEADLESS").ok()) {
         Some(value) => matches!(
             value.trim().to_ascii_lowercase().as_str(),
