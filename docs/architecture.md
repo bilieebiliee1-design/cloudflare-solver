@@ -430,7 +430,7 @@ Chrome ──(无鉴权, 127.0.0.1:随机端口)──▶ LocalProxyBridge ─�
 | `WARP` / `WARP_CONFIG` / `USQUE_BIN` | 是否启用 WARP 出口（模板默认 `1`）/ usque 配置缓存（默认 `./warp-config.json`）/ usque 可执行文件（默认找 `/app/usque`） |
 | `WARP_DEVICE_NAME` / `WARP_IPV6` / `WARP_PORT` | 注册出来的设备名 / 只用 IPv6 连 MASQUE 端点 / 本地代理端口（0=自动） |
 | `QUEUE_TIMEOUT_MS` / `PROXY_PROBE_TIMEOUT_MS` | 排队超时 / 代理探活超时 |
-| `HEADLESS` | 默认有头；headless 会让 Turnstile 拿不到 token（镜像里由 Xvfb 兜底有头） |
+| `HEADLESS` | 默认有头（镜像里由 Xvfb 兜底）；`=1` 无头，并自动在**启动参数**上修补 headless 特征（`TURNSTILE_HEADLESS_TELLS`，见排查文档 §26） |
 | `timeOut` | 单次默认预算（ms）；桩 29s，real 90s |
 | `TURNSTILE_PAGE_MODE=real` | 启用真页面模式 |
 | `TURNSTILE_NO_EMU` | 桩模式关哪几路 CDP 指纹覆盖（默认 `all`） |
@@ -504,7 +504,10 @@ Chrome ──(无鉴权, 127.0.0.1:随机端口)──▶ LocalProxyBridge ─�
 - ❌ **不要堆反检测旗标**（`--disable-blink-features=AutomationControlled`、`--hide-scrollbars` 等）
   —— 实测是净负面：桩模式拿不到 token，真页面模式变慢。
 - ❌ **桩模式不要开指纹覆盖**（默认 `NO_EMU=all`）：假页面 + 多层覆盖 = 可检测的不一致。
-- ✅ 有头（headed）是必须的：headless 下 Turnstile 不签 token；容器里由 Xvfb 提供虚拟屏。
+- ✅ 裸 headless 拿不到 token，所以默认有头（容器里由 Xvfb 提供虚拟屏）。`HEADLESS=1` 时必须在
+  **启动参数**上修补（`--user-agent` / `--screen-info` / blink-settings），**不要用 CDP 仿真**：
+  `Network.setUserAgentOverride` 之类只改得到顶层页面，到不了跨域的 OOPIF iframe —— 而 Turnstile
+  的检测恰恰跑在那个 iframe 里。见排查文档 §26。
 - ✅ `--window-size` 是**逗号**格式（`WIDTH,HEIGHT`），写 `1380x1000` 会被静默忽略。
 
 **通用**

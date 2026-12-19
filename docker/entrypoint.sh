@@ -1,9 +1,10 @@
 #!/bin/sh
 # 容器入口：按 HEADLESS 决定要不要自己起一个虚拟 X server。
 #
-# 背景（tools/test-sites/RESULTS-matrix.md）：headless 会让 Turnstile 从「静默签
-# token」变成「要求交互」，实测 headless 0/15、headed 15/15。所以程序默认已经改成
-# 有头；容器里没有显示器，就在这里用 Xvfb 补一个。
+# 背景（tools/test-sites/RESULTS-matrix.md）：裸 headless 会让 Turnstile 从「静默签
+# token」变成「要求交互」，实测 headless 0/15、headed 15/15。所以程序默认是有头；
+# 容器里没有显示器，就在这里用 Xvfb 补一个。
+# （HEADLESS=1 时程序会在启动参数上修补 headless 特征，见排查文档 §26；默认仍是有头。）
 set -eu
 
 norm() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
@@ -15,7 +16,7 @@ case "$(norm "$HEADLESS_VAL")" in
 esac
 
 if [ "$IS_HEADLESS" = "1" ]; then
-  echo "[entrypoint] headless 模式（HEADLESS=$HEADLESS_VAL）—— 注意：Turnstile 大概率拿不到 token"
+  echo "[entrypoint] headless 模式（HEADLESS=$HEADLESS_VAL），headless 特征由程序在启动参数上修补"
 else
   if [ -n "${DISPLAY:-}" ]; then
     echo "[entrypoint] headed 模式，复用已有 DISPLAY=$DISPLAY"

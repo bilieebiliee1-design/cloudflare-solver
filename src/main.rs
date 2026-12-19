@@ -160,8 +160,10 @@ fn should_run_headless() -> bool {
     // headless 下挂件会直接走到 render,error / render,before-interactive，
     // CF 不签 token —— 也就是说无头本身就是一个强自动化信号。
     //
-    // 容器里没有显示器：镜像的 entrypoint 会在 HEADLESS=0 时自动起 Xvfb；
-    // 确实想走无头的（比如省内存）显式设 HEADLESS=1 即可。
+    // 容器里没有显示器：镜像的 entrypoint 会在 HEADLESS=0 时自动起 Xvfb。
+    // 显式设 HEADLESS=1 时，browser.rs 会在**启动参数**上修补 headless 的可检测特征
+    // （UA 里的 HeadlessChrome 等），修补后实测与有头等价 —— 见
+    // docs/turnstile-investigation.md §26。
     match env::var("headless").ok().or_else(|| env::var("HEADLESS").ok()) {
         Some(value) => matches!(
             value.trim().to_ascii_lowercase().as_str(),

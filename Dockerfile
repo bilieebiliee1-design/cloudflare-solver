@@ -71,8 +71,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 有头（headed）模式所需：xvfb 提供虚拟 X server，其余是 Chrome 的 X/GL 依赖。
-# 实测 headless 拿不到 Turnstile token（0/15 vs headed 15/15），所以容器默认走有头，
-# 由 entrypoint 自动起 Xvfb。
+# 裸 headless 拿不到 Turnstile token（0/15 vs headed 15/15），所以容器默认走有头，
+# 由 entrypoint 自动起 Xvfb。（-e HEADLESS=1 时程序会在启动参数上修补 headless 特征，
+# 见 docs/turnstile-investigation.md §26。）
 
 WORKDIR /app
 
@@ -177,8 +178,9 @@ RUN set -eux; \
 # 可选运行时旋钮：-e API_KEY=<key> 给 solve 接口加鉴权，
 #                 -e BROWSERS/-e TABS 定池子大小，-e DEBUG=1 出调试日志
 #
-# 默认有头（headed）：headless 拿不到 Turnstile token（实测 0/15 vs 15/15）。
-# 容器里没有显示器，entrypoint 会自动起 Xvfb；确实要无头就显式 -e HEADLESS=1。
+# 默认有头（headed）：裸 headless 拿不到 Turnstile token（实测 0/15 vs 15/15）。
+# 容器里没有显示器，entrypoint 会自动起 Xvfb。要无头就显式 -e HEADLESS=1，
+# 程序会在启动参数上修补 headless 的可检测特征（docs/turnstile-investigation.md §26）。
 ENV CHROME_BIN=/opt/chrome/chrome
 ENV XVFB_SCREEN=1920x1080x24
 EXPOSE 3000

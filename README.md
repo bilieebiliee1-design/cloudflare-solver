@@ -23,8 +23,8 @@ docker compose pull && docker compose up -d
 docker run -d -p 3000:3000 -e API_KEY=<你的密钥> ghcr.io/kyuphoenix/cloudflare-solver:latest
 ```
 
-> 为什么必须有头：headless 下 Turnstile 会从「静默签 token」变成「要求交互」，
-> 实测 headless 0/15、headed 15/15。详见 [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md)。
+> 为什么默认有头：裸 headless 会被 Turnstile 识别（实测 headless 0/15、headed 15/15）。`HEADLESS=1` 现在会在
+> 启动参数层自动修补这些特征，修补后实测与有头等价。详见 [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md) §26。
 
 ### 其它平台
 
@@ -72,7 +72,7 @@ curl "http://localhost:3000/cf_clearance?url=https://nowsecure.nl" \
 | `timeOut` | 29 s / 90 s | 默认失败时间（毫秒）：桩模式 29 s，真页面模式 90 s |
 | `DEFAULT_PROXY` | 空 | 默认出口代理（`http/https/socks4/socks5`，可带 `user:pass@`） |
 | `WARP` | **`1`（默认启用）** | 无自带代理的请求统一走内置 WARP 出口；设 `0` 关闭，回到直连 / `DEFAULT_PROXY` |
-| `HEADLESS` | `0` | 有头；设 1 省内存但拿不到 token |
+| `HEADLESS` | `0` | 有头；设 1 = 无头，自动修补 headless 可检测特征（`TURNSTILE_HEADLESS_TELLS`，默认全开），修补后与有头等价 |
 
 **全部变量（60+ 项，含超时、指纹、桩/真页面、IUAM 微调、调试）见
 [`docs/environment-variables.md`](docs/environment-variables.md)**，`.env.example` 里已列出可选项。

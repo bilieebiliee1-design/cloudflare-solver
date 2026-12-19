@@ -199,19 +199,33 @@ impl ChromeWorker {
             format!("--enable-features={}", enabled_features),
         ];
 
+        let tells = headless_tells();
         if headless {
             args.push("--headless=new".to_string());
-            args.push("--hide-scrollbars".to_string());
-            args.push("--mute-audio".to_string());
+            // --hide-scrollbars 是经典可检测信号：滚动中的页面 clientWidth == innerWidth，
+            // 而真实浏览器永远差一条滚动条的宽度（差分实测 15px，见 tools/headless/fp-diff.mjs）。
+            // --mute-audio 同理没必要带着。两个都可以用 TURNSTILE_HEADLESS_TELLS 关掉。
+            if !tells.scrollbars {
+                args.push("--hide-scrollbars".to_string());
+            }
+            if !tells.audio {
+                args.push("--mute-audio".to_string());
+            }
             // headless 默认对外报 `(pointer: coarse)` / `(hover: none)`：
             // 一个有鼠标点击行为却「没有指针能力」的浏览器，是 Turnstile 最爱的
-            // 机器人特征之一（headless vs headed 差分实测，见 docs §23）。
+            // 机器人特征之一（headless vs headed 差分实测，见 docs §23 / §26）。
             // Blink 枚举值：PointerType none=1 coarse=2 fine=4；HoverType none=1 hover=2。
-            if patch_headless_tells() {
+            if tells.pointer {
                 args.push(
                     "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"
                         .to_string(),
                 );
+            }
+            // headless 的虚拟屏幕固定是 800x600（--window-size 只改窗口不改 screen）。
+            // --screen-info 是新 headless 的原生开关，比 CDP 的 setDeviceMetricsOverride 干净：
+            // 不留「被仿真过」的痕迹，而且顶层和 iframe 都生效。
+            if tells.screen {
+                args.push(format!("--screen-info={{{}}}", headless_screen()));
             }
         }
 
@@ -289,35 +303,90 @@ impl ChromeWorker {
             args.push(format!("--proxy-server={}", proxy_server));
         }
 
-        args.push(format!("--remote-debugging-port={}", port));
-        args.push(format!("--user-data-dir={}", user_data_dir.display()));
+        let spawn_chrome = |args: &[String], port: u16, user_data_dir: &Path| -> Result<Child, String> {
+            let mut args = args.to_vec();
+            args.push(format!("--remote-debugging-port={}", port));
+            args.push(format!("--user-data-dir={}", user_data_dir.display()));
+            if std::env::var("DEBUG").is_ok() {
+                println!("[Browser] Launching {} (headless={})", chrome.display(), headless);
+            }
+            Command::new(&chrome)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| {
+                    format!(
+                        "failed to launch Chrome '{}': {} (set CHROME_BIN to a browser built for this architecture)",
+                        chrome.display(),
+                        err
+                    )
+                })
+        };
 
-        if std::env::var("DEBUG").is_ok() {
-            println!("[Browser] Launching {}", chrome.display());
+        let mut port = free_port()?;
+        // unique profile dir per process+port so parallel workers don't collide
+        let mut user_data_dir =
+            env::temp_dir().join(format!("tsolver-{}-{}", std::process::id(), port));
+        fs::create_dir_all(&user_data_dir)
+            .map_err(|err| format!("failed to create user data dir: {}", err))?;
+
+        let mut child = spawn_chrome(&args, port, &user_data_dir)?;
+        if let Err(err) = wait_for_version(port, self.timeout) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(&user_data_dir);
+            return Err(err);
         }
-        let mut child = Command::new(&chrome)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err| {
-                format!(
-                    "failed to launch Chrome '{}': {} (set CHROME_BIN to a browser built for this architecture)",
-                    chrome.display(),
-                    err
-                )
-            })?;
 
-        match wait_for_version(port, self.timeout) {
-            Ok(()) => {}
-            Err(err) => {
+        // headless 的 UA 修补必须落在**进程级**。
+        //
+        // `--headless` 会让 Chrome 给自己塞一个 `--user-agent=...HeadlessChrome/...`，这个值是
+        // 全进程的：顶层页面、跨域 iframe（Turnstile 的挑战 iframe 就是 OOPIF）、所有 HTTP 请求头
+        // 用的都是它。用 CDP 的 `Network.setUserAgentOverride` 只改得到**当前页面会话看得到的那
+        // 一部分** —— 实测（tools/headless/fp-diff.mjs）顶层 navigator.userAgent 干净了，但挑战
+        // iframe 里的 navigator.userAgent 和它发出的请求头仍然是 HeadlessChrome。
+        //
+        // 所以这里先不带 UA 启动一次，从 /json/version 读出它自己的 UA，把 HeadlessChrome 换成
+        // Chrome，再带 `--user-agent` 重启一次。浏览器常驻，这点开销只在启动时付一次。
+        if headless && tells.ua {
+            let own_ua = devtools_http_request("GET", port, "/json/version", Duration::from_secs(2))
+                .ok()
+                .and_then(|body| json::parse(&body).ok())
+                .and_then(|value| {
+                    value
+                        .get("User-Agent")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                });
+            if let Some(fixed) = own_ua
+                .filter(|ua| ua.contains("HeadlessChrome"))
+                .map(|ua| ua.replace("HeadlessChrome", "Chrome"))
+            {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_dir_all(&user_data_dir);
-                return Err(err);
+                args.push(format!("--user-agent={}", fixed));
+                // 新端口 + 新 profile，别和上一次的监听端口、锁文件打架
+                port = free_port()?;
+                user_data_dir =
+                    env::temp_dir().join(format!("tsolver-{}-{}", std::process::id(), port));
+                fs::create_dir_all(&user_data_dir)
+                    .map_err(|err| format!("failed to create user data dir: {}", err))?;
+                if std::env::var("DEBUG").is_ok() {
+                    println!("[Browser] headless UA patched at launch: {}", fixed);
+                }
+                child = spawn_chrome(&args, port, &user_data_dir)?;
+                if let Err(err) = wait_for_version(port, self.timeout) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_dir_all(&user_data_dir);
+                    return Err(err);
+                }
             }
-        };
+        }
+
         self.proxy_bridge = proxy_bridge;
         self.process = Some(child);
         self.port = Some(port);
@@ -463,17 +532,89 @@ pub(crate) struct DevTools {
     pub(crate) rng: u64,
 }
 
-/// `TURNSTILE_HEADLESS_TELLS` 开关（默认关）。
-/// 
-/// 打开后修补 headless 与 headed 的差异：UA 里的 `HeadlessChrome`、`screen` 的
-/// 800x600、以及 `(pointer: fine)` / `(hover: hover)`（对应下面的 --blink-settings）。
-pub(crate) fn patch_headless_tells() -> bool {
-    std::env::var("TURNSTILE_HEADLESS_TELLS")
-        .map(|value| {
-            let value = value.trim().to_ascii_lowercase();
-            value != "0" && value != "off" && value != "false"
-        })
-        .unwrap_or(false)
+/// headless 与 headed 的差异修补分量（`TURNSTILE_HEADLESS_TELLS`）。
+///
+/// 取值三选一：
+/// - 不设 / 空 / `1` / `all` / `true`：**全开**（默认。headless 不修补就过不了 Turnstile，
+///   所以「修补过」才是 headless 该有的默认形态）；
+/// - `0` / `off` / `false`：全关，即原始 headless 行为（留作对照组）；
+/// - 逗号分隔的分量名，只开其中几项（单变量实验用）。
+///
+/// | 分量 | 做什么 |
+/// |---|---|
+/// | `ua` | UA 里的 `HeadlessChrome` → `Chrome`，落在启动参数 `--user-agent` 上（见 `ensure_started`） |
+/// | `screen` | 虚拟屏幕尺寸 `--screen-info`（`HEADLESS_SCREEN`，默认 1920x1080），不再是 800x600 |
+/// | `pointer` | `(pointer: fine)` / `(hover: hover)` |
+/// | `scrollbars` | 保留滚动条（不再加 `--hide-scrollbars`） |
+/// | `audio` | 不再静音（不再加 `--mute-audio`） |
+///
+/// 为什么全部走启动参数而不是 CDP 仿真：CDP 的 UA/设备仿真只作用于当前页面会话，
+/// 到不了跨域的 OOPIF iframe —— 而 Turnstile 的检测代码恰恰跑在那种 iframe 里。
+/// 实测（2026-12-19，docs/turnstile-investigation.md §26）：只修 `ua` 一项，桩模式靶站 A
+/// 就从 0/6 变成 6/6；`ua` 必须修，其余四项是「和 headed 保持一致」的保险。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadlessTells {
+    pub ua: bool,
+    pub screen: bool,
+    pub pointer: bool,
+    pub scrollbars: bool,
+    pub audio: bool,
+}
+
+const TELLS_OFF: HeadlessTells = HeadlessTells {
+    ua: false,
+    screen: false,
+    pointer: false,
+    scrollbars: false,
+    audio: false,
+};
+const TELLS_ALL: HeadlessTells = HeadlessTells {
+    ua: true,
+    screen: true,
+    pointer: true,
+    scrollbars: true,
+    audio: true,
+};
+
+pub(crate) fn headless_tells() -> HeadlessTells {
+    parse_headless_tells(&std::env::var("TURNSTILE_HEADLESS_TELLS").unwrap_or_default())
+}
+
+// 大小写、首尾空白、分量名两边的空白都由这里兜掉，调用方传原始值即可。
+fn parse_headless_tells(raw: &str) -> HeadlessTells {
+    let value = raw.trim().to_ascii_lowercase();
+    if value.is_empty() || matches!(value.as_str(), "1" | "all" | "true" | "on" | "yes") {
+        return TELLS_ALL;
+    }
+    if matches!(value.as_str(), "0" | "off" | "false" | "no") {
+        return TELLS_OFF;
+    }
+    let mut tells = TELLS_OFF;
+    for item in value.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        match item {
+            "ua" => tells.ua = true,
+            "screen" => tells.screen = true,
+            "pointer" => tells.pointer = true,
+            "scrollbars" | "scrollbar" => tells.scrollbars = true,
+            "audio" | "mute" => tells.audio = true,
+            _ => {}
+        }
+    }
+    tells
+}
+
+/// `HEADLESS_SCREEN`（`宽x高`），只认 `数字x数字`，其它一律回 1920x1080。
+fn headless_screen() -> String {
+    match std::env::var("HEADLESS_SCREEN") {
+        Ok(raw) => parse_headless_screen(&raw).unwrap_or_else(|| "1920x1080".to_string()),
+        Err(_) => "1920x1080".to_string(),
+    }
+}
+
+fn parse_headless_screen(raw: &str) -> Option<String> {
+    let (width, height) = raw.trim().split_once(['x', 'X'])?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (digits(width) && digits(height)).then(|| format!("{}x{}", width, height))
 }
 
 impl DevTools {
@@ -1588,4 +1729,68 @@ fn free_port() -> Result<u16, String> {
         .local_addr()
         .map(|addr| addr.port())
         .map_err(|err| format!("failed to read free port: {}", err))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> HeadlessTells {
+        TELLS_ALL
+    }
+
+    fn none() -> HeadlessTells {
+        TELLS_OFF
+    }
+
+    fn only(ua: bool, screen: bool, pointer: bool, scrollbars: bool, audio: bool) -> HeadlessTells {
+        HeadlessTells { ua, screen, pointer, scrollbars, audio }
+    }
+
+    // 不设 = 全开：裸 headless 过不了 Turnstile，默认形态必须是修补过的
+    #[test]
+    fn headless_tells_default_to_all() {
+        assert_eq!(parse_headless_tells(""), all());
+        assert_eq!(parse_headless_tells("1"), all());
+        assert_eq!(parse_headless_tells(" All "), all());
+        assert_eq!(parse_headless_tells("TRUE"), all());
+    }
+
+    #[test]
+    fn headless_tells_can_be_fully_disabled_for_control_runs() {
+        assert_eq!(parse_headless_tells("0"), none());
+        assert_eq!(parse_headless_tells("off"), none());
+        assert_eq!(parse_headless_tells(" False "), none());
+        assert_eq!(parse_headless_tells("no"), none());
+    }
+
+    // 单变量实验靠逗号列表：只开写到的分量，其余保持原始 headless 行为
+    #[test]
+    fn headless_tells_component_list() {
+        assert_eq!(parse_headless_tells("ua"), only(true, false, false, false, false));
+        assert_eq!(
+            parse_headless_tells("ua, screen"),
+            only(true, true, false, false, false)
+        );
+        assert_eq!(
+            parse_headless_tells("UA,POINTER,audio"),
+            only(true, false, true, false, true)
+        );
+        assert_eq!(parse_headless_tells("scrollbar"), only(false, false, false, true, false));
+        // 认不出的分量忽略，不能因此把其它分量也关掉
+        assert_eq!(
+            parse_headless_tells("ua,bogus,,screen"),
+            only(true, true, false, false, false)
+        );
+    }
+
+    #[test]
+    fn headless_screen_accepts_only_digits() {
+        assert_eq!(parse_headless_screen("1920x1080").as_deref(), Some("1920x1080"));
+        assert_eq!(parse_headless_screen(" 1366X768 ").as_deref(), Some("1366x768"));
+        assert_eq!(parse_headless_screen("1920"), None, "少了 x 不算");
+        assert_eq!(parse_headless_screen("1920x"), None, "少了高不算");
+        assert_eq!(parse_headless_screen("19a0x1080"), None);
+        assert_eq!(parse_headless_screen(""), None);
+    }
 }
