@@ -6,6 +6,12 @@
 让时间轴上的 CF 降级对所有格均匀作用，不偏袒先跑的格。`ITER=6`（每格最多 15s 判定）。
 打桩探针用极简旗标（仅 `--no-sandbox --window-size`，headed 时去掉 `--headless=new`）。
 
+> **2026-12-19 更正**：下面的「headless 全部拿不到 token」是在**没有修补 headless 特征**的前提下测的。
+> headless 过不了的直接原因是 UA 里的 `HeadlessChrome`；而且用 CDP 修 UA 只修得到顶层页面，
+> 到不了 Turnstile 的跨域 iframe。把修补挪到启动参数上之后，headless 与 headed 等价
+> （同机同靶站，桩模式 / 真页面模式各 6/6、5/5）。见 `docs/turnstile-investigation.md` §26。
+> 下文保留为当时的原始记录。
+
 ## 主矩阵（10 格 × 3 次，共 30 次运行）
 
 | cell | render | token | verify | 耗时 ms |

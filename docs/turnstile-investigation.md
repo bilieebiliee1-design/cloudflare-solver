@@ -1271,6 +1271,14 @@ headed（Xvfb :99）下把页面可观测面全量采一遍做差分。取证通
 
 ### 23.5 判读：判别点在 JS 面之下
 
+> **2026-12-19 更正（见 §26）**：这个判读不成立。本节的差分和修补都只发生在**顶层页面**；
+> Turnstile 的检测代码跑在跨域 iframe（OOPIF）里，那里的 `navigator.userAgent` 和它发出的
+> 请求头一直还是 `HeadlessChrome` —— CDP 的 `Network.setUserAgentOverride` 到不了那里。
+> 「顶层已补平 = 挑战看到的世界已补平」这个前提是错的，所以并不能推出「JS 面之下还有判别点」。
+> 23.6 的三项下一步也都已有答案：① 输入事件时间线两种模式结构一致（§26.2）；② 不需要网络取证，
+> 差别就在 UA；③ rAF 节律确实不同（§26.2），但它不是判据 —— 只修 UA、节律保持原样的 headless
+> 照样 6/6。
+
 - DOM/JS 可观测面已经和 headed 逐项一致（UA、UA-CH、screen、pointer/hover、canvas、
   WebGL、字体、API 可用性、窗口几何全部相同），CF 还是给 `600010`。
 - 所以剩下的判别维度只能是 **JS 读不到的东西**：输入事件的时间/合并特征（`pointermove`
@@ -1388,3 +1396,207 @@ MAX_BROWSERS=2 TABS=4     # 默认值：2 个 Chrome、全局 4 并发
 
 t1–t9 的结论不变（分组/context 级代理/带凭据/socks 全部照旧有效），只是并发口径从
 「全局 TABS」换成「每浏览器 TABS」。
+
+---
+
+## 26. headless 过关：真正的根因是 CDP 仿真到不了挑战 iframe（2026-12-19 定案）
+
+§21–§23 的结论是「headless 点了被拒（600010），JS 面补平后仍不过，判别点在 JS 面之下」。
+本节把它推翻：**headless 过不了的直接原因就是 UA 里的 `HeadlessChrome`**。之前一直修不掉，
+不是因为它不可修，而是修补用错了层 —— CDP 的 `Network.setUserAgentOverride` 只改得到顶层
+页面，而 Turnstile 的检测代码跑在跨域 iframe（OOPIF）里，那里从头到尾看到的都是
+`HeadlessChrome`。
+
+把修补挪到**启动参数**（`--user-agent`）上之后，headless 与 headed 等价：
+
+| 场景（同机、同出口、轮转交错） | headed | headless 原样 | headless + 修补 |
+|---|---|---|---|
+| 桩模式 · 靶站 A（non-interactive） | 6/6 | 0/6 | **6/6** |
+| 桩模式 · 靶站 B（managed） | 6/6 | — | **6/6** |
+| 真页面模式 · 靶站 B（要点击，即 §21–23 的原始场景） | 5/5 | 0/5 | **5/5** |
+| IUAM · cf_clearance（整页挑战） | 4/4 | 0/4 | **4/4** |
+| 桩模式 · 靶站 A，默认配置复测（`HEADLESS=1` 不带别的参数） | 8/8 | — | **8/8** |
+| 桩模式，4 并发（单浏览器）× 2 轮 | 8/8、8/8 | — | **8/8、8/8** |
+| 桩模式 · 靶站 B，8 并发（`MAX_BROWSERS=2 TABS=4`） | — | — | **8/8** |
+
+合计：修补后的 headless **77/77**，headed 对照 **51/51**，没修补的 headless **0/15**。
+
+通过时的耗时也和 headed 持平（桩模式 3.3–3.9s、真页面 5.0–5.6s）。
+
+### 26.1 环境与方法
+
+- WSL2 / Debian 13 / 2 vCPU / 1.9 GB，Chrome for Testing `159.0.8154.6`。
+- headed 对照组用 `Xvfb :99`（1920x1080x24），与生产镜像一致；两组用同一个二进制、同一份启动参数。
+- 靶站用 workers.dev 子域（`ts-test-a/b`）—— 原因同 §21.2：挂了 WAF 规则的自定义域会先出整页挑战。
+- 通过率矩阵用 `tools/headless/pass-rate.sh`：每个配置一个 solver 实例，任务在各格之间
+  **轮转交错、串行**执行，每轮换一个起点；一次矩阵 ≤ 24 个任务，矩阵之间留间隔（§24.2）。
+- 差分探针 `tools/headless/fp-diff.mjs`：零依赖，CDP 走 pipe；启动参数逐条照搬
+  `browser.rs::ensure_started`。用法见 [`tools/headless/README.md`](../tools/headless/README.md)。
+
+### 26.2 差分做全之后，headless 与 headed 只差 5 项
+
+§23 的 38 项探针之上，这次补了四类东西：
+
+1. **页面可滚动时**的滚动条占位（`innerWidth − documentElement.clientWidth`）；
+2. BarInfo、权限查询、编解码能力（`mediaCapabilities`）、WebGPU、Wake Lock、
+   IntersectionObserver v2、rAF 节律、定时器精度等；
+3. **跨域 iframe 内部**的同一份探针，以及服务器收到的**原始请求头**（顺序保留）；
+4. CDP 派发一段 20 步轨迹 + 点击后，页面**实际收到的输入事件时间线**（§23.6 的第 1 项）。
+
+结果（顶层与 iframe 各 60 余项）：实质差异只有 5 项，其余不同的键都是时间戳、端口这类噪声。
+
+| 项 | headed | headless | §23 知道吗 |
+|---|---|---|---|
+| `navigator.userAgent` / `appVersion` / 请求头 `User-Agent` | `Chrome/159` | `HeadlessChrome/159` | 知道（根因①），但**没修对**，见 §26.3 |
+| `screen` | 1920x1080 | 800x600 | 知道（根因②） |
+| `(hover)` / `(pointer)` | `hover` / `fine` | `none` / `none` | 知道 |
+| 滚动条占位 | 15px | **0px** | **不知道**：`--hide-scrollbars` 一直无条件带着，而 §23 的探针页面不滚动 |
+| rAF 帧间隔的标准差 | 0.8–1.1ms | **0.14–0.20ms**（近乎完美的 16.67ms） | **不知道**：合成器没有真实帧源（§23.6 猜对了这一项） |
+
+UA-CH（`brands` / `fullVersionList` / `sec-ch-ua`）两种模式**本来就一致**：`--headless` 只替换
+UA 字符串里的产品名，不碰 brand 列表。WebGL（两边都是 SwiftShader）、Canvas、字体、权限、
+`BarInfo`、`document.hasFocus()`、Wake Lock 全部相同。
+
+**输入事件时间线两种模式结构一致**：事件种类与数量、`getCoalescedEvents()` 的合并模式（成对
+出现）、`screenX − clientX` 的偏移（都是 +20,+107）、派发延迟（0.2–0.8ms）都相同。所以
+§23.6 猜的「输入事件的时间/合并特征」**不是判据**。
+
+rAF 节律的差异是真的，但同样**不是判据**：只修 UA、其余全保持原样的 headless
+（`TURNSTILE_HEADLESS_TELLS=ua`）照样 6/6。
+
+### 26.3 关键对照：CDP 修补 vs 启动参数修补
+
+同一个差分探针，把 UA 的修补分别放在两层上：
+
+| | 顶层 `navigator.userAgent` | **iframe 内 `navigator.userAgent`** | iframe 内发出的请求头 | `screen` |
+|---|---|---|---|---|
+| headed | Chrome | Chrome | Chrome | 1920x1080 |
+| headless + CDP（§23.3 的两段式 `Network.setUserAgentOverride`） | Chrome | **HeadlessChrome** | **HeadlessChrome** | 1366x900（仿真值） |
+| headless + 启动参数（`--user-agent` + `--screen-info`） | Chrome | Chrome | Chrome | 1920x1080 |
+
+原因：Turnstile 的挑战 iframe 是跨域的 **OOPIF**（独立进程的 target；探针里启动参数的
+`--disable-features` 明明带着 `site-per-process`，它照样是独立进程）。`Network.setUserAgentOverride`
+挂在**页面会话**上：管得到顶层文档和 iframe 的文档请求，管不到新 target 里的 `navigator` 以及
+它后续发出的子资源请求。顶层页面自己发出的子资源请求头也不可靠 —— 两次探针一次干净、一次仍是
+`HeadlessChrome`。`--user-agent` 则是进程级的：所有 frame、所有请求一并生效，而且不留
+「被仿真过」的痕迹。`screen` 相反，`setDeviceMetricsOverride` 本来就能传到 iframe —— 这也解释了
+为什么 §23.3 两处「补平」里只有 screen 那处是真的。
+
+所以 §23.4 的「三处补平后仍 600010」并不能推出「JS 面之下还有判别点」—— 挑战 iframe 里的
+UA 从来没有被补平过。
+
+### 26.4 通过率矩阵
+
+每行一次独立矩阵，格内数字是「通过 / 任务数」，括号里是通过任务的中位耗时。
+
+| # | 场景 | 格 | 结果 |
+|---|---|---|---|
+| 1 | 桩模式 · 靶站 A，超时 25s | headed | 6/6（3.3s） |
+| | | headless 原样 | 0/6，全部 25s 超时 |
+| | | headless + 全部修补 | **6/6**（3.4s） |
+| 2 | 桩模式 · 靶站 A，超时 15s（单变量） | headed | 6/6（3.6s） |
+| | | headless + 只修 `ua` | **6/6**（3.6s） |
+| | | headless + `ua,screen` | **6/6**（3.4s） |
+| | | headless + `ua,pointer` | **6/6**（3.3s） |
+| 3 | 桩模式 · 靶站 B（managed），超时 35s | headed | 6/6（3.4s） |
+| | | headless + 全部修补 | **6/6**（3.4s） |
+| | | headless + 只修 `ua` | **6/6**（2.8s） |
+| 4 | 真页面模式 · 靶站 B，`PASSIVE_MS=3000`，超时 45s | headed | 5/5（5.6s） |
+| | | headless + 全部修补 | **5/5**（5.6s） |
+| | | headless 原样 | 0/5，全部 45s 超时 |
+| 5 | IUAM · `https://ts-a.kyuhou.org/`（WAF 整页挑战），超时 70s | headed | 4/4（13.9s） |
+| | | headless + 全部修补 | **4/4**（13.8s） |
+| | | headless 原样 | 0/4，全部 71s 超时 |
+| 6 | 桩模式 · 靶站 A，超时 25s；headless 格只设 `HEADLESS=1` | headed | 8/8（3.4s） |
+| | | headless（默认修补） | **8/8**（3.3s） |
+| 7 | 桩模式 · 靶站 B，`MAX_BROWSERS=2 TABS=4`，一次性 8 并发 | headless（默认修补） | **8/8**，单任务 7.8–17.2s |
+| 8 | 桩模式 · 靶站 A，单浏览器 `TABS=4`，4 并发 × 2 批，两种模式顺序对调跑两轮 | headed | 8/8、8/8 |
+| | | headless（默认修补） | **8/8、8/8** |
+
+矩阵 4 就是 §21–§23 的原始场景：挂件渲染出复选框、3s 后开始点。当年「补平后 0/3」的那一格，
+现在是 5/5，而同一次矩阵里没修补的 headless 仍然是 0/5。
+
+矩阵 5 是 IUAM：挑战页里全程不执行 JS（§17），靠 AX 树 + CDP 点击过整页挑战，headless 一样能过。
+IUAM 返回给客户端的 `userAgent` 取自 `Browser.getVersion`，启动参数改过之后它就是干净的
+`Chrome/159`，下游重放时 UA 与出题时一致。
+
+**并发下的耗时**：串行时两种模式的分布相同（2.8–3.9s）。4 并发时 headed 是 6.1–9.4s，headless 在
+顺序对调的第二轮是 6.1–8.9s；但第一轮 headless 出现过一次 4.9–27.1s 的分散（同一轮 headed 是
+7.2–8.2s），反向重跑没有复现，按偶发抖动处理。这台机器只有 2 vCPU，并发下两种模式都出现过
+`Input.dispatchMouseEvent` 的 CDP 超时（点击动作预算 `TURNSTILE_CLICK_ACTION_TIMEOUT_MS=250`），
+也都没影响最终通过。要下「并发延迟是否相同」的结论得多核机器，这里的数据只够说明
+**并发下 headless 也能全过**。
+
+### 26.5 内存：headless 到底省多少
+
+`tools/headless/mem-compare.sh`，两轮。指标是 Chrome 进程树的 **PSS 合计**（按比例分摊共享页）。
+不能用 RSS 直接相加：Chrome 有几十个进程，每个都映射着二进制和共享堆，加起来能超过物理内存好几倍
+（同一棵进程树 RSS 合计报出过 3895 MB，而机器总共 1.9 GB）。
+
+| | Chrome 进程数 | 预热后空闲 | 4 并发时峰值 |
+|---|---|---|---|
+| headed（Xvfb 1920x1080x24） | 9 | 500 / 499 MB | 1193 / 1195 MB |
+| headless | 8 | 390 / 391 MB | 1051 / 1122 MB |
+
+Xvfb 自己占 19 MB，只有 headed 需要。所以 headless 省的是**空闲时约 130 MB（110 + 19，约 25%）、
+并发峰值约 70–140 MB（6–12%）** —— 「每台浏览器省一百多兆」的量级，不是数量级的差别。
+
+### 26.6 单变量结论：`ua` 是唯一必需项
+
+矩阵 2 / 3 里「只修 `ua`」的格（`screen` 仍是 800x600、`pointer: none`、滚动条隐藏、音频静音
+全都原样）和「全部修补」的格通过率相同。也就是说在靶站 A / B 上，决定成败的只有 UA。
+
+其余四项仍然默认打开，理由不是「不打开就过不了」，而是：
+
+- 它们是实打实的 headless 特征（§26.2），CF 今天不用，不代表明天不用；出口 IP 信誉更差、
+  风控更严的站点上它们可能变成判据；
+- 代价是零：全是启动参数，不占运行时，也不引入新的不一致；
+- 默认形态应该是「和 headed 一致」，实验时再用 `TURNSTILE_HEADLESS_TELLS=ua` 这类分量列表做减法。
+
+### 26.7 落地的实现（`browser.rs::ensure_started`）
+
+headless 时按 `TURNSTILE_HEADLESS_TELLS`（默认全开）追加启动参数：
+
+| 分量 | 启动参数 |
+|---|---|
+| `ua` | `--user-agent=<Chrome 自己的 UA，把 HeadlessChrome 换成 Chrome>` |
+| `screen` | `--screen-info={1920x1080}`（`HEADLESS_SCREEN` 可改） |
+| `pointer` | `--blink-settings=primaryPointerType=4,primaryHoverType=2,…` |
+| `scrollbars` | **不加** `--hide-scrollbars` |
+| `audio` | **不加** `--mute-audio` |
+
+`ua` 那一项拿不到「Chrome 自己的 UA」就没法拼：平台段（`X11; Linux x86_64` / `Windows NT 10.0;
+Win64; x64` …）和主版本号都因机器而异，写死迟早对不上。所以分两步启动：先不带 UA 起一次，
+从 `/json/version` 读出它自己的 UA，替换后**带 `--user-agent` 重启一次**（新端口、新 profile）。
+浏览器是常驻的，这点开销只在每台浏览器启动时付一次。
+
+原来真页面模式里的「两段式 UA 修补」（§23.3）已删除：它到不了挑战 iframe，留着只会让人以为
+UA 已经修好。
+
+### 26.8 §23 错在哪（方法论教训）
+
+- **在挑战代码所在的执行上下文里复核**。§23 的差分和「补平后的复核」都只在顶层页面做，
+  而判生死的代码在跨域 iframe 里。顶层干净 ≠ 挑战看到的世界干净。
+- **CDP 仿真 ≠ 浏览器状态**。能用启动参数解决的，不要用运行时仿真：仿真有作用域（页面会话 /
+  target），而且本身会留下痕迹。
+- **探针要覆盖到会变的东西**：滚动条只在页面可滚动时才可测，§23 的探针页面不滚动，于是
+  `--hide-scrollbars` 这个代码注释里自己都写着「经典可检测信号」的旗标一直没被单变量测过。
+
+### 26.9 默认值为什么仍然是有头，以及没验证的东西
+
+`HEADLESS=0` 没有改。有头是这条产品线上被反复压测过的形态（§20 / §24 的 45 任务级矩阵、
+README 里的 85 个任务压测），而 headless + 修补目前只有本节这几十个任务、一台机器、一个出口 IP
+的证据；它能省的内存也只有 §26.5 那个量级。等 headless 积累到同量级的压测数据再考虑换默认。
+
+本节**没有**验证的：
+
+- **平台**：只在 WSL2 / Linux + Chrome for Testing 159 上测过。Windows、macOS、生产镜像里的
+  amd64 / arm64 CfT 都没跑；`--user-agent` / `--screen-info` / blink-settings 本身是跨平台开关，
+  但「没测过」就是没测过。
+- **代理**：没测带 `proxy` 的请求。`--user-agent` 是进程级的，context 级代理不影响它，但同样没实测。
+- **出口信誉**：本机这个 IP 信誉不错（headed 在这里是静默签发）。IP 信誉差、风控更严的站点上，
+  §26.2 里那四项「非必需」的 headless 特征可能变成判据 —— 它们默认全开就是为了这种情况。
+- **长期稳定性**：CF 的检测会变。哪天 headless 又开始 600010，先用 `tools/headless/fp-diff.mjs`
+  重跑差分，看是不是出现了第 6 项差异。
+- **两段式启动的开销**：每台浏览器启动时多起一次 Chrome（读 UA 用）。实测 headless 从 spawn 到
+  首个 CDP 应答 116–144ms（4 次），所以多付的是每台浏览器约 0.15s，且浏览器常驻、只在启动时付。
