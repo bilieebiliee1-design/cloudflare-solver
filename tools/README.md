@@ -2,6 +2,9 @@
 
 这些不是产品代码，是调 real 模式时留下的取证/压力测试工具。
 
+headless 探索（为什么 headless 过不了 Turnstile、修补后怎么验证）的工具单独放在
+[`headless/`](headless/README.md)：可观测面差分探针、轮转交错的通过率矩阵、内存对比。
+
 ## 启动
 
 | 脚本 | 用途 |
