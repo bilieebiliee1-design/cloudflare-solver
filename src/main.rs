@@ -143,22 +143,21 @@ fn env_bool(name: &str, default_value: bool) -> bool {
 }
 
 fn should_run_headless() -> bool {
-    // 默认 **有头**。
+    // 默认 **无头**（2026-12-19 起）。
     //
-    // 实测（docs/turnstile-investigation.md §4.1、§22）：同一批 sitekey、同一条出口 IP、
-    // 轮转交错执行，不修补的 headless 合计 0/9 拿到 token，headed 合计 9/9。
-    // 根因是 UA 里的 HeadlessChrome —— 无头本身就是一个强自动化信号。
+    // 早期裸 headless 会被 Turnstile 识别（docs/turnstile-investigation.md §4.1：不修补 0/9，
+    // headed 9/9），根因是 UA 里的 HeadlessChrome。现在 headless 时 browser.rs 会在
+    // **启动参数**上自动修补这些可检测特征（UA / screen / pointer 等），修补后与有头等价：
+    // WSL 72/72（§22），Oracle 生产容器 headed 62/62 vs headless 62/62（§23）。
+    // 默认无头还省约 100–140 MiB 内存，容器里也不需要 Xvfb。
     //
-    // 容器里没有显示器：镜像的 entrypoint 会在 HEADLESS=0 时自动起 Xvfb。
-    // 显式设 HEADLESS=1 时，browser.rs 会在**启动参数**上修补 headless 的可检测特征
-    // （UA 里的 HeadlessChrome 等），修补后实测与有头等价 —— 见
-    // docs/turnstile-investigation.md §22。
+    // 仍然可以切回有头：设 HEADLESS=0 时，镜像的 entrypoint 会自动起 Xvfb。
     match env::var("headless").ok().or_else(|| env::var("HEADLESS").ok()) {
         Some(value) => matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
         ),
-        None => false,
+        None => true,
     }
 }
 

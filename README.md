@@ -1,6 +1,7 @@
 # Cloudflare Solver
 
-用真实的 Chrome（默认**有头**，容器内由 Xvfb 提供虚拟屏幕）通过 Cloudflare 的 Turnstile 与
+用真实的 Chrome（默认**无头**，headless 特征在启动参数层自动修补；也可设 `HEADLESS=0` 切有头，
+容器内由 Xvfb 提供虚拟屏幕）通过 Cloudflare 的 Turnstile 与
 IUAM 挑战：直接走 CDP 协议，不带 driver、不带 Node。依赖极少（TLS 用 rustls，其余手写），
 单文件约 2.3 MB，返回 `1.` 开头的 token 或 `cf_clearance` cookie。
 
@@ -23,9 +24,11 @@ docker compose pull && docker compose up -d
 docker run -d -p 3000:3000 -e API_KEY=<你的密钥> ghcr.io/kyuphoenix/cloudflare-solver:latest
 ```
 
-> 为什么默认有头：有头是被反复压测过的形态。不修补的裸 headless 会被 Turnstile 识别（受控矩阵 0/10，
-> headed 46/46），但根因只是 UA 里的 `HeadlessChrome` —— `HEADLESS=1` 会在启动参数层自动修补这些特征，
-> 修补后实测与有头等价（72/72）。详见 [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md) §22。
+> 为什么默认无头：不修补的裸 headless 会被 Turnstile 识别（受控矩阵 0/10），但根因只是 UA 里的
+> `HeadlessChrome` —— `HEADLESS=1` 会在启动参数层自动修补这些特征，修补后实测与有头等价（WSL 72/72；
+> Oracle 生产容器 headed 62/62 vs headless 62/62），还能省约 100–140 MiB 内存、不需要 Xvfb。
+> 要切回有头设 `HEADLESS=0` 即可（容器里 entrypoint 会自动起 Xvfb）。详见
+> [`docs/turnstile-investigation.md`](docs/turnstile-investigation.md) §22、§23。
 
 ### 其它平台
 
@@ -73,7 +76,7 @@ curl "http://localhost:3000/cf_clearance?url=https://nowsecure.nl" \
 | `timeOut` | `29000` | 默认失败时间（毫秒），即 29 s；请求里的 `timeout`（秒）可以覆盖 |
 | `DEFAULT_PROXY` | 空 | 默认出口代理（`http/https/socks4/socks5`，可带 `user:pass@`） |
 | `WARP` | **`1`（默认启用）** | 无自带代理的请求统一走内置 WARP 出口；设 `0` 关闭，回到直连 / `DEFAULT_PROXY` |
-| `HEADLESS` | `0` | 有头；设 1 = 无头，自动修补 headless 可检测特征（`TURNSTILE_HEADLESS_TELLS`，默认全开），修补后与有头等价 |
+| `HEADLESS` | `1` | 默认无头，自动修补 headless 可检测特征（`TURNSTILE_HEADLESS_TELLS`，默认全开），修补后与有头等价；设 `0` = 有头（容器内由 entrypoint 自动起 Xvfb） |
 
 **全部变量（含超时、指纹与旗标、打桩与 IUAM 微调、调试）见
 [`docs/environment-variables.md`](docs/environment-variables.md)**，`.env.example` 里已列出可选项。
@@ -134,35 +137,57 @@ docker compose up -d
 `MAX_BROWSERS=1` 不再是「串行模式」：单浏览器也按代理分组并行求解，上限同样是 `TABS`（不是 1）。
 适合 1–2 GB 内存的小板子 —— 内存不够时降 `TABS`，别降分组能力。
 
-## 压测结果（2026-12-10）
+## 压测结果（2026-12-19）
 
-### 测试环境
+有头（`HEADLESS=0`）与无头（`HEADLESS=1`）两种模式各跑 62 个挑战（同一套 5 个场景，
+`MAX_BROWSERS=2`、`TABS=4`，capacity 8），均为 **62/62 通过（100%，0 失败）**。
+展开查看各模式结果：
 
-| 项 | 值 |
-|---|---|
-| 机器 | 甲骨文云 Ampere A1（ARM **Neoverse-N1 × 4 OCPU**，aarch64），**24 GB** 内存，Ubuntu 24.04.5 |
-| 服务 | 镜像 `ghcr.io/kyuphoenix/cloudflare-solver:latest`（revision `400ac9e`），`HEADLESS=0`（有头 + Xvfb），桩模式 |
-| 并发配置 | `MAX_BROWSERS=2`、`TABS=4` → **capacity 8**（1 默认浏览器 + 1 代理浏览器） |
-| 出口 | 内置 WARP（usque / MASQUE），全程单出口 IP |
-
-### 结果
+<details>
+<summary>有头模式（HEADLESS=0，Xvfb）· 62/62</summary>
 
 | 场景 | 客户端并发 | 任务数 | 成功 | 吞吐 | p50 | p95 |
 |---|---|---|---|---|---|---|
-| **非交互式 Turnstile** | 1 | 4 | 4/4 | 13.1 次/分 | **4.90 s** | 4.92 s |
-| **非交互式 Turnstile** | 6 | 12 | **12/12** | **24.5 次/分** | 10.78 s | 18.53 s |
-| **非交互式 Turnstile** | 8（= capacity） | 8 | 8/8 | 24.4 次/分 | 18.53 s | 19.64 s |
-| **托管式 Turnstile**（managed，按风控等级可能下发非交互式或交互式挑战） | 6 | 20 | **20/20** | 23.1 次/分 | 12.77 s | 20.58 s |
-| **cf_clearance**（整页 Cloudflare 挑战） | 4 | 10 | **10/10** | 12.0 次/分 | 17.07 s | 18.28 s |
+| 非交互式 Turnstile | 1 | 4 | 4/4 | 15.0 次/分 | 4.01 s | 4.38 s |
+| 非交互式 Turnstile | 6 | 20 | 20/20 | 28.8 次/分 | 9.46 s | 16.70 s |
+| 非交互式 Turnstile | 8（= capacity） | 8 | 8/8 | 29.9 次/分 | 11.93 s | 16.04 s |
+| 托管式 Turnstile（managed） | 6 | 20 | 20/20 | 23.8 次/分 | 11.58 s | 19.83 s |
+| cf_clearance（整页 Cloudflare 挑战） | 4 | 10 | 10/10 | 12.1 次/分 | 17.00 s | 17.47 s |
 
-本次压测累计 **85 个挑战，成功率 100%，0 失败**；所有 cf_clearance 的 `solution.ip` 都是同一个 WARP 出口。
+资源占用（压测期间每 2 s 采样 `docker stats`）：
 
-### 实际资源占用（压测期间每 2 s 采样 `docker stats`）
+| 场景 | 容器 CPU（p50 / 峰值） | 容器内存（p50 / 峰值） |
+|---|---|---|
+| 非交互式 Turnstile · c1 | 177.2% / 192.0% | 690.4 / 764.4 MiB |
+| 非交互式 Turnstile · c6 | 390.2% / 397.1% | 1181.7 / 1379.3 MiB |
+| 非交互式 Turnstile · c8 | 390.6% / 393.8% | 1232.9 / 1326.1 MiB |
+| 托管式 Turnstile · c6 | 384.4% / 395.4% | 1288.2 / 1590.3 MiB |
+| cf_clearance · c4 | 296.5% / 393.3% | 1371.1 / 1928.2 MiB |
 
-| 客户端并发 | 容器 CPU（p50 / 峰值） | 占 4 核的比例 | 容器内存（p50 / 峰值） |
-|---|---|---|---|
-| 6 | **3.70 核 / 3.91 核** | 93% / 98% | **1.43 GiB / 1.54 GiB** |
-| 8 | 3.58 核 / 3.95 核 | 90% / 99% | 1.41 GiB / 1.54 GiB |
+</details>
+
+<details>
+<summary>无头模式（HEADLESS=1）· 62/62</summary>
+
+| 场景 | 客户端并发 | 任务数 | 成功 | 吞吐 | p50 | p95 |
+|---|---|---|---|---|---|---|
+| 非交互式 Turnstile | 1 | 4 | 4/4 | 15.6 次/分 | 3.92 s | 4.02 s |
+| 非交互式 Turnstile | 6 | 20 | 20/20 | 31.2 次/分 | 9.01 s | 14.73 s |
+| 非交互式 Turnstile | 8（= capacity） | 8 | 8/8 | 30.9 次/分 | 11.51 s | 15.54 s |
+| 托管式 Turnstile（managed） | 6 | 20 | 20/20 | 26.6 次/分 | 10.61 s | 17.38 s |
+| cf_clearance（整页 Cloudflare 挑战） | 4 | 10 | 10/10 | 12.2 次/分 | 16.79 s | 17.27 s |
+
+资源占用（压测期间每 2 s 采样 `docker stats`）：
+
+| 场景 | 容器 CPU（p50 / 峰值） | 容器内存（p50 / 峰值） |
+|---|---|---|
+| 非交互式 Turnstile · c1 | 175.1% / 190.3% | 580.4 / 634.9 MiB |
+| 非交互式 Turnstile · c6 | 388.2% / 395.9% | 1049.6 / 1287.2 MiB |
+| 非交互式 Turnstile · c8 | 391.1% / 393.9% | 1138.7 / 1337.3 MiB |
+| 托管式 Turnstile · c6 | 386.5% / 392.9% | 1143.8 / 1384.4 MiB |
+| cf_clearance · c4 | 322.0% / 395.6% | 1367.6 / 1739.8 MiB |
+
+</details>
 
 ## 镜像
 

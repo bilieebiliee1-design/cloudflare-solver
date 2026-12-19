@@ -57,7 +57,7 @@ Cloudflare 的 Turnstile / 整页挑战（IUAM）过掉，返回 `token` 或 `cf
 | `src/fingerprint.rs` | ~440 | 设备 profile 库、UA / Client Hints / 指纹脚本生成（Turnstile 桩模式用；IUAM 不用） |
 | `src/ws.rs` | ~304 | 手写 WebSocket 客户端（CDP 走它） |
 | `src/tui.rs` | ~224 | 启动 banner |
-| `docker/entrypoint.sh` | — | 容器入口：`HEADLESS=0` 时自动起 Xvfb 虚拟屏 |
+| `docker/entrypoint.sh` | — | 容器入口：默认无头不起 Xvfb；`HEADLESS=0` 时自动起 Xvfb 虚拟屏 |
 
 ---
 
@@ -416,7 +416,7 @@ Chrome ──(无鉴权, 127.0.0.1:随机端口)──▶ LocalProxyBridge ─�
 | `WARP` / `WARP_CONFIG` / `USQUE_BIN` | 是否启用 WARP 出口（模板默认 `1`）/ usque 配置缓存（默认 `./warp-config.json`）/ usque 可执行文件（默认找 `/app/usque`） |
 | `WARP_DEVICE_NAME` / `WARP_IPV6` / `WARP_PORT` / `WARP_CONNECT_PORT` | 注册出来的设备名 / 只用 IPv6 连 MASQUE 端点 / 本地代理端口（0=自动）/ 连 MASQUE 端点的 UDP 端口（默认 443） |
 | `QUEUE_TIMEOUT_MS` / `PROXY_PROBE_TIMEOUT_MS` | 排队超时 / 代理探活超时 |
-| `HEADLESS` | 默认有头（镜像里由 Xvfb 兜底）；`=1` 无头，并自动在**启动参数**上修补 headless 特征（`TURNSTILE_HEADLESS_TELLS`，见排查文档 §22） |
+| `HEADLESS` | 默认无头（`=1`，自动在**启动参数**上修补 headless 特征，`TURNSTILE_HEADLESS_TELLS`，见排查文档 §22、§23）；`=0` 有头（镜像里由 Xvfb 兜底） |
 | `timeOut` | 单次默认预算（ms），默认 29s |
 | `TURNSTILE_NO_EMU` | 关哪几路 CDP 指纹覆盖（默认 `all`，桩模式和 IUAM 都是） |
 | `TURNSTILE_AUTO_CLICK` / `TURNSTILE_CLICK_DELAY_MS` | 桩模式点击开关 / 首次点击前静默窗 |
@@ -489,10 +489,11 @@ Chrome ──(无鉴权, 127.0.0.1:随机端口)──▶ LocalProxyBridge ─�
 - ❌ **不要堆反检测旗标**（`--disable-blink-features=AutomationControlled`、`--hide-scrollbars` 等）
   —— 实测是净负面：桩模式拿不到 token。
 - ❌ **桩模式不要开指纹覆盖**（默认 `NO_EMU=all`）：假页面 + 多层覆盖 = 可检测的不一致。
-- ✅ 裸 headless 拿不到 token，所以默认有头（容器里由 Xvfb 提供虚拟屏）。`HEADLESS=1` 时必须在
-  **启动参数**上修补（`--user-agent` / `--screen-info` / blink-settings），**不要用 CDP 仿真**：
+- ✅ 裸 headless 拿不到 token，所以默认无头（`HEADLESS=1`）时必须在**启动参数**上修补
+  （`--user-agent` / `--screen-info` / blink-settings），**不要用 CDP 仿真**：
   `Network.setUserAgentOverride` 之类只改得到顶层页面，到不了跨域的 OOPIF iframe —— 而 Turnstile
-  的检测恰恰跑在那个 iframe 里。见排查文档 §22。
+  的检测恰恰跑在那个 iframe 里。见排查文档 §22、§23。要切有头就设 `HEADLESS=0`（容器里由
+  Xvfb 提供虚拟屏）。
 - ✅ `--window-size` 是**逗号**格式（`WIDTH,HEIGHT`），写 `1380x1000` 会被静默忽略。
 
 **通用**
@@ -520,7 +521,7 @@ Chrome ──(无鉴权, 127.0.0.1:随机端口)──▶ LocalProxyBridge ─�
 ### 本地快速验证一次求解
 
 ```bash
-# 起服务（有头，容器外需要自己有显示器或 Xvfb）
+# 起服务（默认无头；要跑有头设 HEADLESS=0，容器外需要自己有显示器或 Xvfb）
 DEBUG=1 PORT=3000 API_KEY=k ./turnstile-solver &
 
 # Turnstile 桩模式

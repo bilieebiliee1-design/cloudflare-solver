@@ -1,14 +1,14 @@
 #!/bin/sh
 # 容器入口：按 HEADLESS 决定要不要自己起一个虚拟 X server。
 #
-# 背景（docs/turnstile-investigation.md §22）：不修补的裸 headless 会被 Turnstile 识别
-# （实测 0/10，headed 46/46），所以程序默认是有头；容器里没有显示器，就在这里用 Xvfb 补一个。
-# （HEADLESS=1 时程序会在启动参数上修补 headless 特征，修补后与有头等价；默认仍是有头。）
+# 默认无头（HEADLESS=1）：程序会在启动参数上修补 headless 的可检测特征（UA 里的
+# HeadlessChrome 等），修补后与有头等价（docs/turnstile-investigation.md §22、§23），
+# 不需要 X server。显式设 HEADLESS=0（有头）时，才在这里用 Xvfb 补一个虚拟屏。
 set -eu
 
 norm() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 
-HEADLESS_VAL="${HEADLESS:-${headless:-0}}"
+HEADLESS_VAL="${HEADLESS:-${headless:-1}}"
 IS_HEADLESS=0
 case "$(norm "$HEADLESS_VAL")" in
   1|true|yes|on) IS_HEADLESS=1 ;;

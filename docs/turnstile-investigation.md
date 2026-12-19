@@ -15,8 +15,8 @@
 | 结论 | 依据 |
 | --- | --- |
 | **裸 headless 过不了，根因是 UA 里的 `HeadlessChrome`** | 受控矩阵：不修补的 headless **0/9**，headed **9/9**（§4.1）；把修补放到启动参数上之后 headless **72/72**、headed 46/46、不修补 0/10（§22） |
-| **默认仍然是有头** | `HEADLESS=0` 是被反复压测过的形态；`HEADLESS=1` 时在启动参数上自动修补 headless 特征，修补后与有头等价（§22） |
-| **容器里用 Xvfb 替代显示器** | 镜像装 `xvfb`，entrypoint 在 `HEADLESS=0` 时起 `:99` |
+| **默认已改为无头（2026-12-19）** | `HEADLESS=1` 时在启动参数上自动修补 headless 特征，修补后与有头等价（§22 WSL 72/72；§23 Oracle 生产 headed 62/62 vs headless 62/62）；默认无头省约 100–140 MiB 内存、不需要 Xvfb |
+| **容器里用 Xvfb 替代显示器** | 镜像装 `xvfb`，entrypoint 仅在 `HEADLESS=0`（有头）时起 `:99` |
 | **打桩能过，默认值就是可用配置** | 靶站 A 5/5、glados 5/6、cuttly 6/6，全部 3–5 秒，`/verify` 全 true（§11） |
 | **三层身份伪造叠加是元凶** | 启动旗标 / CDP 覆盖 / 移动指纹，单独关任何一层都不够，全关才过（§11） |
 | **桩模式下改 UA 单独就是致命的** | 只发一条 `Network.setUserAgentOverride`，0/3（§14） |
@@ -229,7 +229,7 @@
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| `HEADLESS` | **关（有头）** | 被反复压测过的形态；容器里由 entrypoint 起 Xvfb。`HEADLESS=1` 时按 `TURNSTILE_HEADLESS_TELLS`（默认全开）在启动参数上修补 headless 特征（§22） |
+| `HEADLESS` | **开（无头）** | 2026-12-19 起默认无头：按 `TURNSTILE_HEADLESS_TELLS`（默认全开）在启动参数上修补 headless 特征（§22、§23）。`HEADLESS=0` = 有头，容器里由 entrypoint 起 Xvfb |
 | `timeOut` | 29s | 请求里的 `timeout`（秒）可以覆盖 |
 | `TURNSTILE_MINIMAL_FLAGS` / `TURNSTILE_FULL_FLAGS` | 极简旗标集 | `TURNSTILE_FULL_FLAGS=1` 才用完整集 |
 | `TURNSTILE_EXTRA_FLAGS` | 不追加 | `AutomationControlled`、`--hide-scrollbars` 那组旗标默认不带（§11.5） |
@@ -1354,11 +1354,14 @@ Win64; x64` …）和主版本号都因机器而异，写死迟早对不上。�
 - **探针要覆盖到会变的东西**：滚动条只在页面可滚动时才可测，§20 的探针页面不滚动，于是
   `--hide-scrollbars` 这个代码注释里自己都写着「经典可检测信号」的旗标一直没被单变量测过。
 
-### 22.9 默认值为什么仍然是有头，以及没验证的东西
+### 22.9 默认值为什么当时仍然是有头，以及没验证的东西
 
-`HEADLESS=0` 没有改。有头是这条产品线上被反复压测过的形态（§19 的并发压测、§7.2 的 45 任务级矩阵、
-README 里的 85 个任务压测），而 headless + 修补目前只有本节这几十个任务、一台机器、一个出口 IP
+`HEADLESS=0` 当时没有改。有头是这条产品线上被反复压测过的形态（§19 的并发压测、§7.2 的 45 任务级矩阵、
+README 里的 85 个任务压测），而 headless + 修补当时只有本节这几十个任务、一台机器、一个出口 IP
 的证据；它能省的内存也只有 §22.5 那个量级。等 headless 积累到同量级的压测数据再考虑换默认。
+
+（2026-12-19 后续：§23 在 Oracle 生产容器上 headed / headless 各跑 62 个挑战均为 62/62 后，
+默认值已改为 headless —— 程序默认 `HEADLESS=1`，`docker/entrypoint.sh` 也只在 `HEADLESS=0` 时起 Xvfb。）
 
 本节**没有**验证的：
 
@@ -1376,8 +1379,9 @@ README 里的 85 个任务压测），而 headless + 修补目前只有本节这
 ## 23. 甲骨文生产容器 headed vs headless 压测（2026-12-19）
 
 同一台机器、同一个镜像、同一套 5 个场景（与 README 的 62 任务口径一致）各跑一遍，只改
-`HEADLESS`：有头是 compose 不设（默认 `HEADLESS=0`，entrypoint 起 Xvfb）；无头是
+`HEADLESS`：压测当时默认还是有头（compose 不设 `HEADLESS`，entrypoint 起 Xvfb）；无头是在
 compose `environment` 加 `HEADLESS: "1"` 后 `docker compose up -d --force-recreate`。
+本次测试后默认已切换为 headless。
 
 ### 环境
 
