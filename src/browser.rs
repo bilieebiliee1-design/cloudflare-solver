@@ -280,6 +280,15 @@ impl ChromeWorker {
         if cfg!(target_os = "linux") {
             args.push("--no-sandbox".to_string());
             args.push("--no-zygote".to_string());
+            // 2026-12-22 起 CF 的 managed challenge（《Performing security verification》）
+            // 会校验 WebGL 渲染器：无 GPU 的容器里 Chrome 默认屏蔽 Mesa llvmpipe
+            // （WebGL=null），headless 下则退回 SwiftShader —— 两种都会让点击后
+            // "IUAM clearance obtained but challenge never cleared"（§24）。
+            // 忽略 GPU 黑名单并强制 ANGLE 的 EGL 后端后，headed/headless 都能用
+            // Mesa llvmpipe 初始化 WebGL（dump: "ANGLE (Mesa, llvmpipe ...)"）。
+            args.push("--ignore-gpu-blocklist".to_string());
+            args.push("--use-gl=angle".to_string());
+            args.push("--use-angle=gl-egl".to_string());
         }
 
         // 代理：带凭据 / socks 代理一律走自建木桥（Chrome 不支持内联凭据），

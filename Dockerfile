@@ -40,7 +40,12 @@ ARG TARGETARCH
 # 镜像体积一点都不会小。所以删除动作必须和 apt install 合并。
 #
 # 删掉的都是实测「跑完一次 Turnstile + IUAM 双求解后，从未被任何进程映射过」的东西
-# （用 /proc/<pid>/maps 反查 dpkg -S，详见提交信息）。实测 amd64：rootfs 825 MB → 525 MB。
+# （用 /proc/<pid>/maps 反查 dpkg -S，详见提交信息）。
+#
+# 注意（2026-12-23）：Mesa(llvmpipe) + libLLVM 以及它依赖的 ICU/z3/xml2 不能删。
+# Cloudflare 新的 managed challenge（《Performing security verification》）会校验
+# WebGL 可用性/渲染器；缺了这些文件时 Chrome 只剩 SwiftShader / WebGL=null，
+# 点击后 cf_clearance 到手但挑战永远清不掉（docs/turnstile-investigation.md §24）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl unzip ca-certificates fonts-liberation \
     libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libdrm2 \
@@ -49,15 +54,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xvfb libx11-6 libxext6 libxrender1 libxtst6 libxi6 libxss1 libxcursor1 libxinerama1 \
     libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri \
     && if [ "${TARGETARCH:-$(dpkg --print-architecture)}" != "arm" ]; then \
-         # Mesa(llvmpipe) + libLLVM：约 137 MB。删掉后 Chrome 退回自带的 \
-         # libvk_swiftshader.so 做软件 GL —— 实测打码通过率不受影响。\
-         # 注意：不能顺带删 xvfb/libgl1/libglx0/libdrm/libgbm，Xvfb 和 Chrome 都要它们。\
-         rm -f /usr/lib/*/libLLVM-*.so* /usr/lib/*/dri/*.so /usr/lib/*/libGLX_mesa.so.*; \
-         # 系统 ICU（约 35 MB）：Chrome 用自带的 icudtl.dat，不碰系统的。\
-         rm -f /usr/lib/*/libicudata.so.* /usr/lib/*/libicui18n.so.* /usr/lib/*/libicuuc.so.*; \
-         # libz3（约 23 MB）+ apt/db/xml2/sepol/ext2fs：运行时从不加载。\
-         rm -f /usr/lib/*/libz3.so.* /usr/lib/*/libapt-pkg.so.* /usr/lib/*/libapt-private.so.* \
-               /usr/lib/*/libdb-5.3.so /usr/lib/*/libxml2.so.* /usr/lib/*/libsepol.so.* /usr/lib/*/libext2fs.so.*; \
+         # 保留 Mesa(llvmpipe) + libLLVM + ICU/z3/xml2（约 195 MB）：
+         # Cloudflare 新 managed challenge 会校验 WebGL 渲染器，缺这些文件时
+         # Chrome 退回 SwiftShader/WebGL=null，挑战永远清不掉（§24）。
+         # 只删运行时从不加载的 apt/db/sepol/ext2fs。\
+         rm -f /usr/lib/*/libapt-pkg.so.* /usr/lib/*/libapt-private.so.* \
+               /usr/lib/*/libdb-5.3.so /usr/lib/*/libsepol.so.* /usr/lib/*/libext2fs.so.*; \
          # perl / Xaw / Xt / brotlienc / zoneinfo / doc：入口脚本、curl、Chrome 都不用。\
          rm -rf /usr/share/perl /usr/share/perl5 /usr/lib/*/perl-base /usr/lib/*/perl /usr/lib/*/perl5 \
                 /usr/bin/perl* /usr/share/bash-completion /usr/share/common-licenses /usr/share/libthai \

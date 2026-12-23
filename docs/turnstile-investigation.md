@@ -1428,3 +1428,64 @@ clearance 的 `solution.ip` 在各自那一轮里恒定。
   并发峰值两边接近（1.74 vs 1.93 GiB）。与 §22.5 的 WSL 测量（约 −130 MiB）一致。
 - **瓶颈仍然只有 CPU**：吞吐上限约 30 次/分（c6 与 c8 几乎一样），与 §19 / README 的结论一致；
   换 headless 不改变这台机器的吞吐上限。
+
+## 24. 2026-12-22 起整页挑战失效：新 managed challenge 要 WebGL，而镜像删了 Mesa（2026-12-23）
+
+### 24.1 现象与复现
+
+GitHub issue #1：默认 WARP 出口下 `/cf_clearance` 连续报
+`IUAM clearance obtained but challenge never cleared`。用仓库的 WAF 靶站（`ts-a` / `ts-b`
+自定义域）在 `latest` 镜像（revision `f5c0e9a`）上复现：
+
+- 生产容器（当时 headless，WARP）：ts-a / ts-b 均 45s 超时，报同一错误；
+- 同镜像临时容器（headed，WARP）：ts-a timeout=90s 跑满 91.4s 同错误，ts-b 46.3s 同错误；
+- 换非 WARP 代理（`TEST_PROXY`）也一样；debug 日志里每次都有
+  `[IUAM] clicked widget at (263,337)`，截图可见复选框打勾、页面变成
+  `Verifying you are human...`，随后带 `__cf_chl_rt_tk` 重载、`cf_chl_rc_ni` 重新出现，
+  标题一直是 `Just a moment...`，直到超时。
+
+CF 此时已把整页 managed challenge 换成了新版页面（`Performing security verification` +
+`Verify you are human`）：Turnstile 挂件 iframe 放在 **closed shadow root** 里
+（`element.attachShadow({mode:'closed'})`），`document.querySelectorAll('iframe')` 看不到，
+但 `Accessibility.getFullAXTree` 仍能看到，solver 的坐标与点击都没错。目标站内容也变了，
+所以旧版 `Just a moment...` 的标题判断仍成立，只是挑战永远清不掉。
+
+### 24.2 定位：同一出口，Windows 过、Linux 不过
+
+同一台机器的 Windows 系统 Chrome 159（同公网 IP）手点同一页面：2s 内通过。WSL 里的
+CfT / Debian Chromium / 官方 Google Chrome Linux 全部失败。逐项对照：
+
+| 配置（Linux Chrome，同一出口） | 主 canvas WebGL | 结果 |
+|---|---|---|
+| 默认（镜像现状：Mesa DRI/libLLVM 已删） | null | ❌ retry loop |
+| `--enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader` | ANGLE (Google, SwiftShader) | ❌ retry loop |
+| `--ignore-gpu-blocklist`（WSL 里有完整 Mesa） | ANGLE (Mesa, llvmpipe …) | ✅ 通过 |
+| `--ignore-gpu-blocklist --disable-webgl` | null（但 OffscreenCanvas WebGL 仍是 llvmpipe） | ✅ 通过 |
+| `--ignore-gpu-blocklist --disable-accelerated-2d-canvas` | llvmpipe | ✅ 通过 |
+| `--ignore-gpu-blocklist --disable-gpu` | null | ❌ retry loop |
+
+结论：
+
+- 镜像在精简时删掉了 Mesa DRI（25 MB）+ libLLVM（112 MB），连带删了它们的运行时依赖
+  ICU（~35 MB）、libz3（23 MB）、libxml2（1.7 MB）。没有这些文件时，Chrome 在无 GPU 的容器里
+  默认屏蔽 llvmpipe → WebGL=null；headless 还会退回自带 SwiftShader。新挑战会看 WebGL
+  渲染器：null 和 SwiftShader 都被视为高风险（点击后下发的 `cf_clearance` 是带
+  `cf_chl_rc_ni` 的中间态，挑战页面不放行），于是出现「clearance 到手但挑战没清」。
+- 只装回 Mesa 还不够：Chrome 默认把 llvmpipe 放在 GPU 黑名单里，headed 要加
+  `--ignore-gpu-blocklist`；headless 没有 X display，还要显式指定 ANGLE 的 EGL 后端
+  （`--use-gl=angle --use-angle=gl-egl`），EGL surfaceless 才能在无显示器下初始化 llvmpipe。
+- 排查时注意：`--remote-debugging-pipe` 会让 `navigator.webdriver=true`；solver 用的是
+  `--remote-debugging-port`（webdriver=false），用 pipe 做的对照实验会得到错误结论。
+
+### 24.3 修复与验证
+
+- `Dockerfile`：不再删除 Mesa DRI / libLLVM / libGLX_mesa / ICU / libz3 / libxml2（文件约
+  +195 MB）；`libapt-pkg` 等仍然删。
+- `src/browser.rs`：Linux 下统一追加
+  `--ignore-gpu-blocklist --use-gl=angle --use-angle=gl-egl`（Windows/macOS 不受影响）。
+- 验证（Oracle arm64，WARP，`latest` 镜像文件 + 手工补回同一批 bookworm 包 + 上述旗标）：
+  - 默认 headless（`HEADLESS=1`）：ts-a OK 15.2s、ts-b OK 16.2s，均拿到 `cf_clearance`
+    （`ip=104.28.205.111`）；
+  - headed（`HEADLESS=0` + Xvfb）：ts-a OK 15.2s。
+- 12-19 压测时 ts-a / ts-b 的整页挑战还能 10/10（约 17s）；那时 CF 还没切新挑战页。
+  新版页面上线后该问题才暴露，与 §23 的 headless 化无关（headed/headless 都中）。

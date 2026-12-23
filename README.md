@@ -207,8 +207,9 @@ gh workflow run docker --ref <分支> -f platforms=linux/amd64 -f tag=<自定义
 docker pull ghcr.io/kyuphoenix/cloudflare-solver:<自定义标签>
 ```
 
-镜像体积主要就是浏览器：`/opt/chrome` 341 MB、系统依赖 + 库 ~125 MB、`usque` 12 MB（仅 WARP 用），
-程序本体 ~2 MB；容器 rootfs 实测 ≈ 540 MB（镜像 ~760 MB，含各层残留）。已按「从未被进程映射过的文件」做过精简。
+镜像体积主要就是浏览器：`/opt/chrome` 341 MB、系统依赖 + 库 ~320 MB（其中 Mesa/LLVM/ICU/z3/xml2
+约 195 MB —— Cloudflare 新整页挑战会校验 WebGL，不能删）、`usque` 12 MB（仅 WARP 用），
+程序本体 ~2 MB；容器 rootfs 约 740 MB（镜像 ~950 MB，含各层残留）。
 细节与「删了会坏的东西」清单见 [`docs/architecture.md`](docs/architecture.md)。
 
 ## 测试靶站
