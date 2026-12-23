@@ -1487,5 +1487,8 @@ CfT / Debian Chromium / 官方 Google Chrome Linux 全部失败。逐项对照�
   - 默认 headless（`HEADLESS=1`）：ts-a OK 15.2s、ts-b OK 16.2s，均拿到 `cf_clearance`
     （`ip=104.28.205.111`）；
   - headed（`HEADLESS=0` + Xvfb）：ts-a OK 15.2s。
+- CI 重新构建的 `latest` 镜像（digest `sha256:b1da1f20da69…`，revision `2f5fa76`）在同一台
+  Oracle arm64 + WARP 上复测：默认 headless，ts-a / ts-b 均 OK 15.2s（`cf_clearance`，
+  `ip=104.28.237.111`）。
 - 12-19 压测时 ts-a / ts-b 的整页挑战还能 10/10（约 17s）；那时 CF 还没切新挑战页。
   新版页面上线后该问题才暴露，与 §23 的 headless 化无关（headed/headless 都中）。
